@@ -1,0 +1,18 @@
+compatibility_date = "2026-10-07"
+name = "tiendansc"
+main = "functions/index.js"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+binding = "ASSETS"
+directory = "output"
+not_found_handling = "404-page"
+run_worker_first = ["/stock", "/intent"]
+
+[[send_email]]
+name = "EMAIL"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nsc"
+database_id = "940b33d6-433c-44b0-a90d-3eb7a1ad1e09"
