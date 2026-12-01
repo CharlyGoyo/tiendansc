@@ -1,4 +1,4 @@
-export async function onRequestGet(context) {
+export async function handleStock(context) {
   try {
     const { results } = await context.env.DB
       .prepare("SELECT id, nombre, precio, url, imagen, existencias FROM stock")

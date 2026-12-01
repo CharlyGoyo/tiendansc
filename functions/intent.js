@@ -4,7 +4,7 @@ const SHIPPING_EUR = 5;
 const CALENDAR_ID = 33;
 const FREE_SHIPPING_QTY = 8;
 
-export async function onRequestPost({ request, env }) {
+export async function handleIntent({ request, env }) {
 	const body = await request.json();
 	const rawItems = Array.isArray(body?.items) ? body.items : [];
 

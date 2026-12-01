@@ -3,7 +3,7 @@ import { EmailMessage } from "cloudflare:email";
 
 const CSV_HEADERS ="Referencia;Nombre del Remitente;Apellido del Remitente;Empresa Remitente;Direccion del Remitente 1;Direccion del Remitente 2;Codigo Postal Origen;Ciudad Origen;Estado Origen;Pais Origen;Telefono del Remitente;Email del Remitente;Nombre del Destinatario;Apellido del Destinatario;Empresa Destinataria;Direccion Envio 1;Direccion Envio 2;Codigo Postal Destino;Ciudad Destino;Estado Destino;Pais Destino;Telefono Destinatario;Email Destinatario;Seguro;Articulo;Valor;Ancho;Largo;Alto;Peso";
 
-export async function onRequestPost({ request, env }) {
+export async function handleWebhook({ request, env }) {
 	const stripe = new Stripe(env.STRIPE_API_KEY);
 	const rawBody = await request.text();
 	const sigHeader = request.headers.get("stripe-signature");
