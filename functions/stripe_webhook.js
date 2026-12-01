@@ -8,20 +8,20 @@ export async function onRequestPost({ request, env }) {
 	const rawBody = await request.text();
 	const sigHeader = request.headers.get("stripe-signature");
 
-	const event = await stripe.webhooks.constructEventAsync(
+	const evento = await stripe.webhooks.constructEventAsync(
 		rawBody,
 		sigHeader,
 		env.STRIPE_WEBHOOK_SECRET,
 		undefined,
 		Stripe.createSubtleCryptoProvider()
 	);
-	const tipo = session.metadata.tipo;
+	const tipo = evento.data.object.metadata.tipo;
 	if (tipo !== "tienda"){
 		return Response.json({ received: true });
 	}
 
-	if (event.type === "payment_intent.payment_failed" || event.type === "payment_intent.canceled") {
-		const reserved = JSON.parse(event.data.object.metadata?.items || "[]");
+	if (evento.type === "payment_intent.payment_failed" || evento.type === "payment_intent.canceled") {
+		const reserved = JSON.parse(evento.data.object.metadata?.items || "[]");
 		for (const r of reserved) {
 			await env.DB
 				.prepare("UPDATE stock SET existencias = existencias + ? WHERE id = ?")
@@ -31,14 +31,14 @@ export async function onRequestPost({ request, env }) {
 		return Response.json({ received: true });
 	}
 
-	if (event.type !== "payment_intent.succeeded") {
+	if (evento.type !== "payment_intent.succeeded") {
 		return Response.json({ received: true });
 	}
 
-	const meta = event.data.object.metadata || {};
+	const meta = evento.data.object.metadata || {};
 	const reserved = JSON.parse(meta.items || "[]");
-	const amountEur = ((event.data.object.amount ?? 0) / 100).toFixed(2);
-	const ref = event.data.object.id;
+	const amountEur = ((evento.data.object.amount ?? 0) / 100).toFixed(2);
+	const ref = evento.data.object.id;
 
 	const esc = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
 	const csvRow = [
@@ -64,7 +64,7 @@ export async function onRequestPost({ request, env }) {
 		meta.provincia || "",
 		meta.region || "ES",
 		meta.telefono || "",
-		event.data.object.receipt_email || meta.email || "",
+		evento.data.object.receipt_email || meta.email || "",
 		"",
 		JSON.stringify(reserved),
 		amountEur,
