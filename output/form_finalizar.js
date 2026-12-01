@@ -5,7 +5,10 @@
 
 	const params = new URLSearchParams(window.location.search);
 
-	const stripe = Stripe("pk_test_51UEw8wCNOpaMFlfCDyRbkzqTLjgg93t5GI14zJokS57xxdRfAOoLvlGzX6afI1k7NMtMmsAWISQEqGs9nVcNzQp900m3hw8J6Y");
+	/* la prod: */
+	const stripe = Stripe("pk_live_51IpxiEKxW3EJJngYtW77X6WrSwI2SFESLn9PLKb43B467iGwhDDzSGLbmoaSUtqSo7u65m7AZkv8QUU7bPTXWDdk00QFeLeWVz");
+	/* la test: */
+	/* const stripe = Stripe("pk_test_51UEw8wCNOpaMFlfCDyRbkzqTLjgg93t5GI14zJokS57xxdRfAOoLvlGzX6afI1k7NMtMmsAWISQEqGs9nVcNzQp900m3hw8J6Y"); */
 	const elements = stripe.elements({
 		mode: "payment",
 		amount: 100,

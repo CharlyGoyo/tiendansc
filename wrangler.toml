@@ -7,12 +7,17 @@ compatibility_flags = ["nodejs_compat"]
 binding = "ASSETS"
 directory = "output"
 not_found_handling = "404-page"
-run_worker_first = ["/stock", "/intent"]
+run_worker_first = ["/stock", "/intent", "/stripe_webhook"]
 
 [[send_email]]
 name = "EMAIL"
 
-[[d1_databases]]
+[[d1_databases]] # para prod
 binding = "DB"
-database_name = "nsc"
-database_id = "940b33d6-433c-44b0-a90d-3eb7a1ad1e09"
+database_name = "web"
+database_id = "c6f3c7f9-9675-4e64-8588-d946d5fc52bd"
+
+# [[d1_databases]] # para el test
+# binding = "DB"
+# database_name = "nsc"
+# database_id = "940b33d6-433c-44b0-a90d-3eb7a1ad1e09"
