@@ -6,85 +6,50 @@ const FREE_SHIPPING_QTY = 8;
 
 export async function handleIntent({ request, env }) {
 	const body = await request.json();
-	const rawItems = Array.isArray(body?.items) ? body.items : [];
 
-	const normalized = rawItems.map((it) => ({
-			id: Number(it?.id),
-			qty: Math.max(0, Math.min(10, parseInt(it?.qty, 10) || 0))
-		}))
-		.filter((it) => Number.isInteger(it.id) && it.id > 0 && it.qty > 0);
+	const required = ["nombre", "apellidos", "direccion1", "postal", "poblacion", "provincia", "telefono", "correo"];
+	if (required.some((k) => !String(body?.[k] ?? "").trim())) {
+		return Response.json({ error: "Faltan datos obligatorios" }, { status: 400 });
+	}
 
-	if (normalized.length === 0) {
+	if (!Array.isArray(body.items) || body.items.length === 0) {
 		return Response.json({ error: "Carrito vacío" }, { status: 400 });
 	}
 
-	const ids = [...new Set(normalized.map((it) => it.id))];
-	const placeholders = ids.map(() => "?").join(", ");
-	const { results } = await env.DB
-		.prepare(`SELECT id, nombre, precio, existencias FROM stock WHERE id IN (${placeholders})`)
-		.bind(...ids)
-		.all();
+	const items = [];
+	for (const it of body.items) {
+		const id = Number(it?.id);
+		const qty = Number(it?.qty);
+		if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(qty) || qty < 1 || qty > 10) {
+			return Response.json({ error: "Datos de artículo no válidos" }, { status: 400 });
+		}
+		items.push({ id, qty });
+	}
 
-	const stockMap = new Map(results.map((row) => [Number(row.id), row]));
-
-	let itemsCents = 0;
 	const reserved = [];
-	const updatedCart = [];
-	let stockChanged = false;
-
-	for (const item of normalized) {
-		const row = stockMap.get(item.id);
-		const available = Math.max(0, Number(row?.existencias ?? 0));
-		const qty = Math.min(item.qty, available);
-
-		if (qty < item.qty) stockChanged = true;
-
-		if (qty > 0) {
-			const upd = await env.DB
-				.prepare("UPDATE stock SET existencias = existencias - ? WHERE id = ? AND existencias >= ?")
-				.bind(qty, item.id, qty)
-				.run();
-
-			if (upd.meta.changes > 0) {
-				itemsCents += Math.round(Number(row.precio) * 100) * qty;
-				reserved.push({ id: item.id, qty });
-				updatedCart.push({ id: item.id, qty });
-			} else {
-				stockChanged = true;
-			}
-		}
-	}
-
-	if (reserved.length === 0) {
-		return Response.json({ error: "Sin stock disponible", items: [] }, { status: 429 });
-	}
-
-	if (stockChanged) {
-		for (const r of reserved) {
-			await env.DB
-				.prepare("UPDATE stock SET existencias = existencias + ? WHERE id = ?")
-				.bind(r.qty, r.id)
-				.run();
-		}
-		return Response.json(
-			{ error: "El stock ha cambiado, revisa el carrito", items: updatedCart },
-			{ status: 429 }
-		);
-	}
-
-	const calendarQty = reserved
-		.filter((r) => r.id === CALENDAR_ID)
-		.reduce((acc, r) => acc + r.qty, 0);
-	const shippingEur = calendarQty >= FREE_SHIPPING_QTY ? 0 : SHIPPING_EUR;
-	const amountCents = itemsCents + shippingEur * 100;
-	const stripe = new Stripe(env.STRIPE_API_KEY);
+	let itemsCents = 0;
 
 	try {
-		const required = ["nombre", "apellidos", "direccion1", "postal", "poblacion", "provincia", "telefono", "correo"];
-		if (required.some((k) => !String(body[k] ?? "").trim())) {
-			return Response.json({ error: "Faltan datos obligatorios" }, { status: 400 });
+		for (const item of items) {
+			const row = await env.DB
+				.prepare("UPDATE stock SET existencias = existencias - ? WHERE id = ? AND existencias >= ? RETURNING precio")
+				.bind(item.qty, item.id, item.qty)
+				.first();
+
+			if (!row) {
+				throw new Error("OUT_OF_STOCK");
+			}
+
+			itemsCents += Math.round(Number(row.precio) * 100) * item.qty;
+			reserved.push(item);
 		}
 
+		const calendarQty = reserved
+			.filter((r) => r.id === CALENDAR_ID)
+			.reduce((acc, r) => acc + r.qty, 0);
+		const amountCents = itemsCents + (calendarQty >= FREE_SHIPPING_QTY ? 0 : SHIPPING_EUR) * 100;
+
+		const stripe = new Stripe(env.STRIPE_API_KEY);
 		const intent = await stripe.paymentIntents.create({
 			amount: amountCents,
 			currency: "eur",
@@ -105,17 +70,22 @@ export async function handleIntent({ request, env }) {
 				notas: String(body.notas ?? "").trim()
 			}
 		});
+
 		return Response.json({
 			clientSecret: intent.client_secret,
 			amount: amountCents
 		});
-
 	} catch (err) {
-		for (const r of reserved) {
-			await env.DB
-				.prepare("UPDATE stock SET existencias = existencias + ? WHERE id = ?")
-				.bind(r.qty, r.id)
-				.run();
+		if (reserved.length > 0) {
+			await env.DB.batch(
+				reserved.map((r) =>
+					env.DB.prepare("UPDATE stock SET existencias = existencias + ? WHERE id = ?").bind(r.qty, r.id)
+				)
+			);
+		}
+
+		if (err.message === "OUT_OF_STOCK") {
+			return Response.json({ error: "Sin stock suficiente" }, { status: 409 });
 		}
 		return Response.json({ error: "Error creando el intento de pago" }, { status: 500 });
 	}
