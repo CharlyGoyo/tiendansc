@@ -1,5 +1,6 @@
 <script src="/form_finalizar.js" defer></script>
 <script src="https://js.stripe.com/v3/"></script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 <main class="main1">
 	<section class="section2">
 		<form id="form1" action="/intent" method="post">
@@ -144,6 +145,7 @@
 				He leído y estoy de acuerdo con los <a class="a2" href="/terminos">términos y condiciones</a> de la web <em class="em4">*</em></p>
 			</label>
 
+			<div class="cf-turnstile" data-sitekey="0x4AAAAAAGdInGK5gA8feO1h"></div>
 			<p data-stripe-status></p>
 			<div id="payment-element"></div>
 			<button id="button1" type="submit" form="form1">Realizar el pedido</button>

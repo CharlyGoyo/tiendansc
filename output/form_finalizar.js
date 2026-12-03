@@ -27,11 +27,11 @@ document.addEventListener("DOMContentLoaded", () =>{
 		}
 	});
 
-	let cart = JSON.parse(localStorage.getItem(STORAGE_KEY)) ?? [];
+	let cart = JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
 
 	const statusTxt = document.querySelector("[data-stripe-status]");
 	const form = document.querySelector('[action="/intent"]');
-	const submitBtn = form.querySelector('[type="submit"]') ?? document.querySelector(`[type="submit"][form="${form.id}"]`);
+	const submitBtn = form.querySelector('[type="submit"]') || document.querySelector(`[type="submit"][form="${form.id}"]`);
 
 	const setStatus = (msg, color) => {
 		if (!msg) {
@@ -64,7 +64,7 @@ document.addEventListener("DOMContentLoaded", () =>{
 	termsCheckbox.addEventListener("change", validateFields);
 	window.addEventListener("storage", (e) => {
 		if (e.key === STORAGE_KEY){
-			cart = JSON.parse(localStorage.getItem(STORAGE_KEY)) ?? [];
+			cart = JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
 			validateFields();
 		}
 	});
@@ -119,11 +119,13 @@ document.addEventListener("DOMContentLoaded", () =>{
 				console.error("[confirmPayment]", confirmError);
 				setStatus(confirmError.message || "Error al procesar el pago", "red");
 				validateFields();
+				window.turnstile?.reset();
 			}
 		} catch (err) {
 			console.error("[checkout]", err);
 			setStatus(err.message || "Error al procesar el pago", "red");
 			validateFields();
+			window.turnstile?.reset();
 		}
 	});
 

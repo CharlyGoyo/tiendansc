@@ -2,7 +2,7 @@
 	"use strict";
 
 	const STORAGE_KEY = "carrito";
-	const MAX_QTY = 10;
+	const MAX_QTY = 100;
 	const MAX_HISTORY = 10;
 	const SHIPPING_EUR = 5;
 	const STOCK_ENDPOINT = "/stock";

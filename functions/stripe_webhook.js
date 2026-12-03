@@ -1,13 +1,11 @@
 import Stripe from "stripe";
-import { EmailMessage } from "cloudflare:email";
 
-const CSV_HEADERS ="Referencia;Nombre del Remitente;Apellido del Remitente;Empresa Remitente;Direccion del Remitente 1;Direccion del Remitente 2;Codigo Postal Origen;Ciudad Origen;Estado Origen;Pais Origen;Telefono del Remitente;Email del Remitente;Nombre del Destinatario;Apellido del Destinatario;Empresa Destinataria;Direccion Envio 1;Direccion Envio 2;Codigo Postal Destino;Ciudad Destino;Estado Destino;Pais Destino;Telefono Destinatario;Email Destinatario;Seguro;Articulo;Valor;Ancho;Largo;Alto;Peso";
-
-export async function handleWebhook({ request, env }) {
+export async function handleWebhook(request, env) {
 	const stripe = new Stripe(env.STRIPE_API_KEY);
 	const rawBody = await request.text();
 	const sigHeader = request.headers.get("stripe-signature");
 
+	console.log("llegó un webhook mi gente");
 	const evento = await stripe.webhooks.constructEventAsync(
 		rawBody,
 		sigHeader,
@@ -17,10 +15,13 @@ export async function handleWebhook({ request, env }) {
 	);
 	const tipo = evento.data.object.metadata.tipo;
 	if (tipo !== "tienda"){
+		console.log("no es de tienda");
 		return Response.json({ received: true });
 	}
 
 	if (evento.type === "payment_intent.payment_failed" || evento.type === "payment_intent.canceled") {
+		console.log("canceló el pago");
+		console.log("sacamos stock de reserva");
 		const reserved = JSON.parse(evento.data.object.metadata?.items || "[]");
 		for (const r of reserved) {
 			await env.DB
@@ -34,7 +35,8 @@ export async function handleWebhook({ request, env }) {
 	if (evento.type !== "payment_intent.succeeded") {
 		return Response.json({ received: true });
 	}
-
+	console.log("confirmó el pago");
+	console.log("preparamos fila del csv para el correo automágico");
 	const meta = evento.data.object.metadata || {};
 	const reserved = JSON.parse(meta.items || "[]");
 	const amountEur = ((evento.data.object.amount ?? 0) / 100).toFixed(2);
@@ -74,37 +76,10 @@ export async function handleWebhook({ request, env }) {
 		""
 	].map(esc).join(";");
 
-	const csvBase64 = btoa(unescape(encodeURIComponent(`\uFEFF${CSV_HEADERS}\n${csvRow}\n`)));
-	const boundary = "----=_Part_NSC_E";
-	const msgId = `<${ref}.${Date.now()}@nsc-e.local>`;
-	const rawMime = [
-		`From: <${env.PEDIDOS_SENDER_EMAIL}>`,
-		`To: <${env.PEDIDOS_RECEIVER_EMAIL}>`,
-		`Subject: Nuevo pedido - ${ref}`,
-		`Date: ${new Date().toUTCString()}`,
-		`Message-ID: ${msgId}`,
-		`MIME-Version: 1.0`,
-		`Content-Type: multipart/mixed; boundary="${boundary}"`,
-		``,
-		`--${boundary}`,
-		`Content-Type: text/plain; charset="utf-8"`,
-		``,
-		`Adjunto CSV del pedido (${ref}).`,
-		``,
-		`--${boundary}`,
-		`Content-Type: text/csv; charset="utf-8"; name="pedido.csv"`,
-		`Content-Disposition: attachment; filename="pedido.csv"`,
-		`Content-Transfer-Encoding: base64`,
-		``,
-		csvBase64,
-		`--${boundary}--`
-	].join("\r\n");
-
-	await env.EMAIL.send(
-		new EmailMessage(
-			rawMime
-		)
-	);
+	await env.DB
+		.prepare("INSERT OR IGNORE INTO pedidos_csv (id, csv_row, sent, created_at) VALUES (?, ?, 0, ?)")
+		.bind(ref, csvRow, Date.now())
+		.run();
 
 	return Response.json({ received: true });
 }

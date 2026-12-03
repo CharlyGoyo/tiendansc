@@ -6,7 +6,7 @@ import { handleCron } from "./cron.js";
 const ROUTES = {
 	"/intent": handleIntent,
 	"/stock": handleStock,
-	"/stripe_webhook": handleWebhook
+	"/stripe_webhook": handleWebhook,
 };
 
 export default {
