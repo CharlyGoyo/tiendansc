@@ -62,7 +62,9 @@ export async function handleCron(event, env) {
 			`--${boundary}--`
 		].join("\r\n");
 
-		await env.EMAIL.send(new EmailMessage(rawMime));
+		await env.EMAIL.send(
+			new EmailMessage(env.PEDIDOS_SENDER_EMAIL, env.PEDIDOS_RECEIVER_EMAIL, rawMime)
+		);
 
 		await env.DB.batch(
 			results.map((r) => env.DB.prepare("UPDATE pedidos_csv SET sent = 1 WHERE id = ?").bind(r.id))

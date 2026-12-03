@@ -87,7 +87,7 @@ export async function handleIntent(request, env) {
 			receipt_email: body.correo.trim(),
 			metadata: {
 				tipo: "tienda",
-				items: JSON.stringify(reserved),
+				items: reserved.map((r) => `${r.id}:${r.qty}`).join(","),
 				nombre: body.nombre.trim(),
 				apellidos: body.apellidos.trim(),
 				direccion1: body.direccion1.trim(),

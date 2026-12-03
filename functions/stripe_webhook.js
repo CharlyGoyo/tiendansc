@@ -13,16 +13,24 @@ export async function handleWebhook(request, env) {
 		undefined,
 		Stripe.createSubtleCryptoProvider()
 	);
-	const tipo = evento.data.object.metadata.tipo;
-	if (tipo !== "tienda"){
+
+	const meta = evento.data.object.metadata || {};
+	if (meta.tipo !== "tienda"){
 		console.log("no es de tienda");
 		return Response.json({ received: true });
 	}
 
-	if (evento.type === "payment_intent.payment_failed" || evento.type === "payment_intent.canceled") {
+	const reserved = (meta.items || "")
+		.split(",")
+		.filter(Boolean)
+		.map((pair) => {
+			const [id, qty] = pair.split(":").map(Number);
+			return { id, qty };
+		});
+
+	if (evento.type === "payment_intent.canceled") {
 		console.log("canceló el pago");
 		console.log("sacamos stock de reserva");
-		const reserved = JSON.parse(evento.data.object.metadata?.items || "[]");
 		for (const r of reserved) {
 			await env.DB
 				.prepare("UPDATE stock SET existencias = existencias + ? WHERE id = ?")
@@ -37,8 +45,13 @@ export async function handleWebhook(request, env) {
 	}
 	console.log("confirmó el pago");
 	console.log("preparamos fila del csv para el correo automágico");
-	const meta = evento.data.object.metadata || {};
-	const reserved = JSON.parse(meta.items || "[]");
+	const { results: stockRows } = await env.DB
+		.prepare(`SELECT id, nombre FROM stock WHERE id IN (${reserved.map(() => "?").join(",")})`)
+		.bind(...reserved.map((r) => r.id))
+		.all();
+
+	const namesById = Object.fromEntries(stockRows.map((s) => [s.id, s.nombre]));
+	const articuloTxt = reserved.map((r) => `${r.qty}x ${namesById[r.id] || `#${r.id}`}`).join(", ");
 	const amountEur = ((evento.data.object.amount ?? 0) / 100).toFixed(2);
 	const ref = evento.data.object.id;
 
@@ -68,7 +81,7 @@ export async function handleWebhook(request, env) {
 		meta.telefono || "",
 		evento.data.object.receipt_email || meta.email || "",
 		"",
-		JSON.stringify(reserved),
+		articuloTxt,
 		amountEur,
 		"",
 		"",

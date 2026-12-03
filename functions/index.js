@@ -14,6 +14,7 @@ export default {
 		const { pathname } = new URL(request.url);
 		const handler = ROUTES[pathname];
 		if (handler) return handler(request, env, ctx);
+		return new Response("Not Found", { status: 404 });
 	},
 
 	async scheduled(event, env, ctx) {

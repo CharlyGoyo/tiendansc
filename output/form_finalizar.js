@@ -117,14 +117,14 @@ document.addEventListener("DOMContentLoaded", () =>{
 
 			if (confirmError) {
 				console.error("[confirmPayment]", confirmError);
-				setStatus(confirmError.message || "Error al procesar el pago", "red");
 				validateFields();
+				setStatus(confirmError.message || "Error al procesar el pago", "red");
 				window.turnstile?.reset();
 			}
 		} catch (err) {
 			console.error("[checkout]", err);
-			setStatus(err.message || "Error al procesar el pago", "red");
 			validateFields();
+			setStatus(err.message || "Error al procesar el pago", "red");
 			window.turnstile?.reset();
 		}
 	});
