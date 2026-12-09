@@ -18,4 +18,4 @@ database_name = "web"
 database_id = "c6f3c7f9-9675-4e64-8588-d946d5fc52bd"
 
 [triggers]
-crons = ["*/10 * * * *", "0 8 */2 * *", "0 3 */10 * *"]
+crons = ["*/5 * * * *", "0 8 */2 * *", "0 3 */10 * *"]

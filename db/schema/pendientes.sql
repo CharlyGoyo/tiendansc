@@ -1,6 +1,0 @@
-CREATE TABLE pendientes (
-  id TEXT PRIMARY KEY,
-  csv_row TEXT,
-  enviado INTEGER DEFAULT 0,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
-);

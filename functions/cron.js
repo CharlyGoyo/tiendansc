@@ -4,7 +4,7 @@ import { EmailMessage } from "cloudflare:email";
 const CSV_HEADERS = "Referencia;Nombre del Remitente;Apellido del Remitente;Empresa Remitente;Direccion del Remitente 1;Direccion del Remitente 2;Codigo Postal Origen;Ciudad Origen;Estado Origen;Pais Origen;Telefono del Remitente;Email del Remitente;Nombre del Destinatario;Apellido del Destinatario;Empresa Destinataria;Direccion Envio 1;Direccion Envio 2;Codigo Postal Destino;Ciudad Destino;Estado Destino;Pais Destino;Telefono Destinatario;Email Destinatario;Seguro;Articulo;Valor;Ancho;Largo;Alto;Peso";
 
 export async function handleCron(event, env) {
-	if (event.cron === "*/10 * * * *") {
+	if (event.cron === "*/5 * * * *") {
 		/* cancela los payment intents que llevan más de 8 minutos (medio evita ataques de reserva de stock (not really pero es lo que hay. Esto y el turnstile)) */
 		console.log("cancelando paymentintents despistados...");
 		const stripe = new Stripe(env.STRIPE_API_KEY);
@@ -63,7 +63,7 @@ export async function handleCron(event, env) {
 		].join("\r\n");
 
 		await env.EMAIL.send(
-			new EmailMessage(env.PEDIDOS_SENDER_EMAIL, env.PEDIDOS_RECEIVER_EMAIL, rawMime)
+			new EmailMessage(rawMime)
 		);
 
 		await env.DB.batch(
@@ -72,12 +72,12 @@ export async function handleCron(event, env) {
 	}
 	if (event.cron === "0 3 */10 * *") {
 		/* elimina las filas csv viejas + ya enviadas de la base de datos */
-		console.log("eliminando columnas csv viejas...");
+		console.log("eliminando registros viejos...");
 		const tenDaysAgo = Date.now() - 864_000_000;
-		await env.DB
-			.prepare("DELETE FROM pedidos_csv WHERE sent = 1 AND created_at <= ?")
-			.bind(tenDaysAgo)
-			.run();
+		await env.DB.batch([
+			env.DB.prepare("DELETE FROM pedidos_csv WHERE sent = 1 AND created_at <= ?").bind(tenDaysAgo),
+			env.DB.prepare("DELETE FROM webhook_cancelados WHERE created_at <= ?").bind(tenDaysAgo)
+		]);
 	}
 
 }

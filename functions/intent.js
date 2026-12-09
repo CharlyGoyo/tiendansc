@@ -1,6 +1,6 @@
 import Stripe from "stripe";
 
-const MAX_QTY = 100;
+const MAX_QTY = 30;
 const SHIPPING_EUR = 5;
 const CALENDAR_ID = 33;
 const FREE_SHIPPING_QTY = 8;
@@ -117,7 +117,7 @@ export async function handleIntent(request, env) {
 		}
 
 		if (err.message === "OUT_OF_STOCK") {
-			console.log("el stock ha cambiado mi gente");
+			console.log("no hay stock suficiente");
 			return Response.json({ error: "Sin stock suficiente" }, { status: 409 });
 		}
 		console.log("HEMOS PELAO por algo del stripe");

@@ -19,6 +19,7 @@ export async function handleWebhook(request, env) {
 		console.log("no es de tienda");
 		return Response.json({ received: true });
 	}
+	console.log("es de tienda");
 
 	const reserved = (meta.items || "")
 		.split(",")
@@ -30,6 +31,16 @@ export async function handleWebhook(request, env) {
 
 	if (evento.type === "payment_intent.canceled") {
 		console.log("canceló el pago");
+		const { meta: dbMeta } = await env.DB
+			.prepare("INSERT OR IGNORE INTO webhook_cancelados (id, created_at) VALUES (?, ?)")
+			.bind(evento.data.object.id, Date.now())
+			.run();
+
+		if (dbMeta.changes === 0) {
+			console.log("lo tengo repe");
+			return Response.json({ received: true });
+		} 
+
 		console.log("sacamos stock de reserva");
 		for (const r of reserved) {
 			await env.DB
