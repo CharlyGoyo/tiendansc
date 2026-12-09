@@ -2,7 +2,7 @@ SHELL := /bin/bash
 URL ?= http://localhost:8787
 DB ?= DB
 
-.PHONY: dev deploy tail db-reset db-dump test webhook-listen test-crons
+.PHONY: dev deploy db-reset db-dump test webhook-listen test-crons
 
 dev:
 	# usa la clave pública test
@@ -20,8 +20,9 @@ deploy:
 		output/form_finalizar.js
 	wrangler deploy
 
-tail:
-	wrangler tail
+webhook-listen:
+	stripe switch acct_1IpxiEKxW3EJJngY
+	stripe listen --forward-to $(URL)/stripe_webhook --all-snapshot
 
 # db local
 db-reset:
@@ -34,7 +35,7 @@ db-reset:
 db-dump:
 	wrangler d1 execute $(DB) --local --command="SELECT * FROM stock; SELECT * FROM pedidos_csv;" --json
 
-# prueba endpoints
+# PRUEBA ENDPOINTS
 test: test-stock test-intent test-crons
 
 test-stock:
