@@ -1,202 +1,104 @@
-(() => {
-	"use strict";
-
+document.addEventListener("DOMContentLoaded", () => {
 	const STORAGE_KEY = "carrito";
 	const MAX_QTY = 30;
 	const MAX_HISTORY = 10;
 	const SHIPPING_EUR = 5;
-	const STOCK_ENDPOINT = "/stock";
-	const MOBILE_NAV_QUERY = "(max-width: 499.98px)";
 	const VAT_RATE = 0.21;
 	const CALENDAR_ID = 33;
 	const FREE_SHIPPING_QTY = 8;
+	const MOBILE_MQ = window.matchMedia("(max-width: 499.98px)");
 
-	let stockCatalog = null; // Array de objetos de /stock: { id, nombre, precio, url, imagen, existencias }
-	let stockUnavailableFallback = false; // true si falló la petición (distinto de 429)
-	const stockListeners = new Set();
+	let stockCatalog = null;
+	let stockFailed = false;
+	const listeners = new Set();
 
-	const notifyStockListeners = () => {
-		stockListeners.forEach((fn) => fn());
-	};
+	const formatEur = (n) => `${(Number.isFinite(n) ? n : 0).toFixed(2).replace(".", ",")} €`;
+	const parsePrice = (v) => Math.max(0, parseFloat(String(v ?? 0).replace(",", ".")) || 0);
+	const clampQty = (v, max = MAX_QTY) => Math.max(0, Math.min(MAX_QTY, Math.floor(Number(max)) || 0, parseInt(v, 10) || 0));
 
-	const formatEur = (amount) => {
-		const num = Number.isFinite(amount) ? amount : 0;
-		return `${num.toFixed(2).replace(".", ",")} €`;
-	};
-
-	const parsePrice = (val) => {
-		const normalized = String(val ?? "0").replace(",", ".").trim();
-		const num = parseFloat(normalized);
-		return Number.isFinite(num) && num >= 0 ? num : 0;
-	};
-
-	const parseStockQty = (val) => {
-		const n = Number(val);
-		if (!Number.isFinite(n) || n <= 0) return 0;
-		return Math.floor(n);
-	};
-
-	const clampQty = (val, maxAllowed = MAX_QTY) => {
-		const upper = Math.max(0, Math.min(MAX_QTY, parseStockQty(maxAllowed)));
-		const n = parseInt(val, 10);
-		if (!Number.isFinite(n) || n < 0) return 0;
-		return Math.min(upper, n);
-	};
-
-	const normalizeCartItem = (item) => {
-		if (!item || item.id === undefined || item.id === null || item.id === "") return null;
-		const existencias = parseStockQty(item.existencias);
-		const qty = clampQty(item.qty, existencias > 0 ? existencias : MAX_QTY);
-		if (qty <= 0) return null;
-		return {
-			id: Number.isFinite(Number(item.id)) && String(item.id).trim() !== "" ? Number(item.id) : String(item.id),
-			nombre: String(item.nombre || ""),
-			precio: parsePrice(item.precio),
-			url: String(item.url || ""),
-			imagen: String(item.imagen || ""),
-			existencias,
-			qty
-		};
-	};
+	const getStockItem = (id) => stockCatalog?.find((r) => String(r.id) === String(id)) || null;
+	const getMaxQty = (id) => (stockFailed || !stockCatalog ? 0 : Math.min(MAX_QTY, Math.floor(Number(getStockItem(id)?.existencias)) || 0));
+	const getCartTotal = (items) => items.reduce((acc, it) => acc + it.precio * it.qty, 0);
+	const getCalendarQty = (items) => items.find((it) => Number(it.id) === CALENDAR_ID)?.qty ?? 0;
 
 	const loadCart = () => {
 		try {
-			const raw = localStorage.getItem(STORAGE_KEY);
-			if (!raw) return [];
-			const parsed = JSON.parse(raw);
-			if (!Array.isArray(parsed)) return [];
-			return parsed.map(normalizeCartItem).filter(Boolean);
-		} catch (_) {
+			const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+			if (!Array.isArray(raw)) return [];
+			const map = new Map();
+			for (const it of raw) {
+				const id = Number(it?.id);
+				const existencias = Math.max(0, Math.floor(Number(it?.existencias)) || 0);
+				const qty = clampQty(it?.qty, existencias || MAX_QTY);
+				if (!Number.isInteger(id) || id <= 0 || qty <= 0) continue;
+				const prev = map.get(id);
+				map.set(id, {
+					id,
+					nombre: String(it.nombre || ""),
+					precio: parsePrice(it.precio),
+					url: String(it.url || ""),
+					imagen: String(it.imagen || ""),
+					existencias,
+					qty: clampQty((prev?.qty || 0) + qty, existencias || MAX_QTY)
+				});
+			}
+			return [...map.values()];
+		} catch {
 			return [];
 		}
 	};
 
 	const saveCart = (items) => {
-		const sanitized = items.map(normalizeCartItem).filter(Boolean);
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitized));
-		updateNavbarTotal(sanitized);
-		return sanitized;
+		localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+		const clean = loadCart();
+		localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+		updateNavbar(clean);
+		return clean;
 	};
 
-	const getCartTotal = (items = loadCart()) =>
-		items.reduce((acc, item) => acc + item.precio * item.qty, 0);
-
-	const updateNavbarTotal = (items = loadCart()) => {
-		const cartLink = document.querySelector('nav a[href="/carrito"], nav a[href="/carrito.html"]');
-		if (!cartLink) return;
-
-		const isSmallScreen = window.matchMedia(MOBILE_NAV_QUERY).matches;
-		let badge = cartLink.querySelector("[data-carrito-navbar-total]");
-
-		if (isSmallScreen) {
-			if (badge) badge.remove();
-			return;
-		}
-
+	const updateNavbar = (items = loadCart()) => {
+		const link = document.querySelector('nav a[href="/carrito"], nav a[href="/carrito.html"]');
+		if (!link) return;
+		let badge = link.querySelector("[data-carrito-navbar-total]");
+		if (MOBILE_MQ.matches) return badge?.remove();
 		if (!badge) {
 			badge = document.createElement("span");
-			badge.setAttribute("data-carrito-navbar-total", "1");
-			badge.style.marginLeft = "6px";
-			badge.style.fontWeight = "500";
-			cartLink.appendChild(badge);
+			badge.dataset.carritoNavbarTotal = "1";
+			badge.style.cssText = "margin-left:6px;font-weight:500";
+			link.appendChild(badge);
 		}
 		badge.textContent = formatEur(getCartTotal(items));
 	};
 
-	const findStockItem = (id) => {
-		if (!Array.isArray(stockCatalog) || id === null || id === undefined || id === "") {
-			return null;
-		}
-		return stockCatalog.find((row) => String(row.id) === String(id)) || null;
-	};
-
-	const getStockForId = (id) => {
-		if (stockUnavailableFallback) return 0;
-		const row = findStockItem(id);
-		return row ? parseStockQty(row.existencias) : 0;
-	};
-
-	const getMaxSelectableQty = (id) => {
-		if (stockUnavailableFallback || !Array.isArray(stockCatalog)) return 0;
-		return Math.min(MAX_QTY, getStockForId(id));
-	};
-
-	// Ajusta o elimina del carrito los ítems según el stock actual devuelto por /stock
-	const reconcileCartWithStock = () => {
-		if (!Array.isArray(stockCatalog) && !stockUnavailableFallback) return false;
+	const reconcileStock = () => {
+		if (!stockCatalog && !stockFailed) return;
+		if (stockFailed) return saveCart([]);
 
 		const current = loadCart();
 		let changed = false;
+		const next = [];
 
-		const next = current.reduce((acc, item) => {
-			if (stockUnavailableFallback) {
+		for (const item of current) {
+			const row = getStockItem(item.id);
+			const avail = Math.max(0, Math.floor(Number(row?.existencias)) || 0);
+			const qty = clampQty(item.qty, avail);
+			if (!row || qty <= 0) {
 				changed = true;
-				return acc;
-			}
-			const row = findStockItem(item.id);
-			const stockDisponible = row ? parseStockQty(row.existencias) : 0;
-			if (!row || stockDisponible <= 0) {
-				changed = true;
-				return acc;
-			}
-			const clampedQty = Math.min(item.qty, stockDisponible, MAX_QTY);
-			if (clampedQty <= 0) {
-				changed = true;
-				return acc;
+				continue;
 			}
 			const synced = {
-				...item,
+				id: item.id,
 				nombre: row.nombre ?? item.nombre,
 				precio: parsePrice(row.precio ?? item.precio),
 				url: row.url ?? item.url,
 				imagen: row.imagen ?? item.imagen,
-				existencias: stockDisponible,
-				qty: clampedQty
+				existencias: avail,
+				qty
 			};
-			if (
-				synced.nombre !== item.nombre ||
-				synced.precio !== item.precio ||
-				synced.url !== item.url ||
-				synced.imagen !== item.imagen ||
-				synced.existencias !== item.existencias ||
-				synced.qty !== item.qty
-			) {
-				changed = true;
-			}
-			acc.push(synced);
-			return acc;
-		}, []);
-
-		if (changed) {
-			saveCart(next);
+			if (Object.keys(synced).some((k) => synced[k] !== item[k])) changed = true;
+			next.push(synced);
 		}
-		return changed;
-	};
-
-	const fetchStock = () => {
-		fetch(STOCK_ENDPOINT, { method: "GET", cache: "no-store" })
-			.then((res) => {
-				if (res.status === 429) {
-					return null; // Rate limit: se ignora y se reintentará en otra navegación
-				}
-				if (!res.ok) {
-					throw new Error(`HTTP ${res.status}`);
-				}
-				return res.json();
-			})
-			.then((data) => {
-				if (data === null) return;
-				stockCatalog = Array.isArray(data) ? data : [];
-				stockUnavailableFallback = false;
-				reconcileCartWithStock();
-				notifyStockListeners();
-			})
-			.catch(() => {
-				stockCatalog = null;
-				stockUnavailableFallback = true;
-				reconcileCartWithStock();
-				notifyStockListeners();
-			});
+		if (changed) saveCart(next);
 	};
 
 	// --- PÁGINA DE PRODUCTO ---
@@ -207,460 +109,241 @@
 		const sizeSelect = form.querySelector('select[name="talla"]');
 		const qtyInput = form.querySelector('input[name="cantidad"]');
 		const submitBtn = form.querySelector('input[type="submit"], button[type="submit"]');
-
-		if (qtyInput) {
-			qtyInput.setAttribute("min", "0");
-			qtyInput.setAttribute("max", "0");
-			qtyInput.value = "0";
-		}
-
 		let stockMsg = null;
+
 		if (sizeSelect) {
 			stockMsg = document.createElement("p");
-			stockMsg.setAttribute("data-carrito-stock-msg", "1");
-			stockMsg.style.marginTop = "6px";
-			stockMsg.style.fontSize = "0.9rem";
-			stockMsg.style.fontWeight = "500";
-			sizeSelect.insertAdjacentElement("afterend", stockMsg);
+			stockMsg.style.cssText = "margin-top:6px;font-size:0.9rem;font-weight:500";
+			sizeSelect.after(stockMsg);
 		}
 
-		const getSelectedProductId = () => {
+		const getProdId = () => sizeSelect
+			? sizeSelect.options[sizeSelect.selectedIndex]?.dataset.producto?.trim() || ""
+			: form.dataset.producto?.trim() || "";
+
+		const refreshUI = () => {
+			const ready = Boolean(stockCatalog || stockFailed);
+			const talla = sizeSelect?.value.trim() || "";
+			const maxQty = ready && (!sizeSelect || talla) ? getMaxQty(getProdId()) : 0;
+
+			if (qtyInput) {
+				qtyInput.min = "0";
+				qtyInput.max = String(maxQty);
+				qtyInput.value = maxQty <= 0 ? "0" : String(Math.max(1, clampQty(qtyInput.value || 1, maxQty)));
+			}
+
 			if (sizeSelect) {
-				const opt = sizeSelect.options[sizeSelect.selectedIndex];
-				return opt ? String(opt.getAttribute("data-producto") || "").trim() : "";
-			}
-			return String(form.getAttribute("data-producto") || "").trim();
-		};
-
-		const getDisplayName = (stockRow) => {
-			if (stockRow && stockRow.nombre) return String(stockRow.nombre);
-			const heading = form.querySelector("h1, h2, h3, h4");
-			const baseText = heading ? heading.textContent.trim() : "";
-			const talla = sizeSelect ? String(sizeSelect.value || "").trim() : "";
-			return talla ? `${baseText} ${talla}`.trim() : baseText;
-		};
-
-		const syncQtyInputBounds = (maxQty) => {
-			if (!qtyInput) return;
-			const safeMax = Math.max(0, Math.min(MAX_QTY, parseStockQty(maxQty)));
-			qtyInput.setAttribute("min", "0");
-			qtyInput.setAttribute("max", String(safeMax));
-
-			if (safeMax <= 0) {
-				qtyInput.value = "0";
-				return;
-			}
-
-			const currentVal = parseInt(qtyInput.value, 10);
-			if (!Number.isFinite(currentVal) || currentVal < 1) {
-				qtyInput.value = "1";
-			} else if (currentVal > safeMax) {
-				qtyInput.value = String(safeMax);
-			}
-		};
-
-		const refreshStockUI = () => {
-			const prodId = getSelectedProductId();
-			const isReady = Array.isArray(stockCatalog) || stockUnavailableFallback;
-
-			if (!sizeSelect) {
-				const maxQty = isReady ? getMaxSelectableQty(prodId) : 0;
-				syncQtyInputBounds(maxQty);
-				const ok = maxQty > 0 && (parseInt(qtyInput?.value, 10) || 0) >= 1;
-				if (submitBtn) submitBtn.disabled = !ok;
-				return;
-			}
-
-			const talla = String(sizeSelect.value || "").trim();
-			if (!talla || !isReady) {
-				sizeSelect.setCustomValidity("");
-				syncQtyInputBounds(0);
+				const showMsg = ready && talla;
+				sizeSelect.setCustomValidity(!showMsg || maxQty > 0 ? "" : "No hay existencias.");
 				if (stockMsg) {
-					stockMsg.textContent = "";
-					stockMsg.style.color = "";
-				}
-				if (submitBtn) submitBtn.disabled = true;
-				return;
-			}
-
-			const maxQty = getMaxSelectableQty(prodId);
-			const available = maxQty > 0;
-			sizeSelect.setCustomValidity(available ? "" : "No hay existencias.");
-			syncQtyInputBounds(maxQty);
-
-			if (stockMsg) {
-				if (available) {
-					stockMsg.textContent = "Hay existencias.";
-					stockMsg.style.color = "green";
-				} else {
-					stockMsg.textContent = "No hay existencias.";
-					stockMsg.style.color = "red";
+					stockMsg.textContent = showMsg ? (maxQty > 0 ? "Hay existencias." : "No hay existencias.") : "";
+					stockMsg.style.color = showMsg ? (maxQty > 0 ? "green" : "red") : "";
 				}
 			}
-			const chosenQty = qtyInput ? parseInt(qtyInput.value, 10) || 0 : 1;
-			if (submitBtn) submitBtn.disabled = !(available && chosenQty >= 1);
+
+			if (submitBtn) submitBtn.disabled = maxQty <= 0 || (qtyInput ? Number(qtyInput.value) < 1 : false);
 		};
 
-		if (sizeSelect) {
-			sizeSelect.addEventListener("change", refreshStockUI);
-		}
-
-		if (qtyInput) {
-			qtyInput.addEventListener("input", () => {
-				if (qtyInput.value === "") return;
-				const prodId = getSelectedProductId();
-				const maxQty = Array.isArray(stockCatalog) || stockUnavailableFallback
-					? getMaxSelectableQty(prodId)
-					: 0;
-				if (maxQty <= 0) {
-					qtyInput.value = "0";
-					if (submitBtn) submitBtn.disabled = true;
-					return;
-				}
-				let val = parseInt(qtyInput.value, 10);
-				if (!Number.isFinite(val) || val < 0) val = 0;
-				if (val > maxQty) val = maxQty;
-				qtyInput.value = String(val);
-				if (submitBtn) submitBtn.disabled = val < 1;
-			});
-
-			qtyInput.addEventListener("change", () => {
-				const prodId = getSelectedProductId();
-				const maxQty = Array.isArray(stockCatalog) || stockUnavailableFallback
-					? getMaxSelectableQty(prodId)
-					: 0;
-				if (maxQty <= 0) {
-					qtyInput.value = "0";
-					if (submitBtn) submitBtn.disabled = true;
-					return;
-				}
-				let val = parseInt(qtyInput.value, 10);
-				if (!Number.isFinite(val) || val < 0) val = 0;
-				if (val > maxQty) val = maxQty;
-				qtyInput.value = String(val);
-				if (submitBtn) submitBtn.disabled = val < 1;
-			});
-		}
+		sizeSelect?.addEventListener("change", refreshUI);
+		["input", "change"].forEach((ev) => qtyInput?.addEventListener(ev, () => {
+			if (ev === "input" && qtyInput.value === "") return;
+			const maxQty = getMaxQty(getProdId());
+			const val = clampQty(qtyInput.value, maxQty);
+			qtyInput.value = String(val);
+			if (submitBtn) submitBtn.disabled = maxQty <= 0 || val < 1;
+		}));
 
 		form.addEventListener("submit", (e) => {
 			e.preventDefault();
-			const prodId = getSelectedProductId();
-			const maxQty = getMaxSelectableQty(prodId);
-			if (!prodId || maxQty <= 0) {
-				refreshStockUI();
-				return;
-			}
-
+			const prodId = Number(getProdId());
+			const maxQty = getMaxQty(prodId);
 			const addQty = qtyInput ? clampQty(qtyInput.value, maxQty) : 1;
-			if (addQty < 1) {
-				refreshStockUI();
-				return;
-			}
+			if (!prodId || maxQty <= 0 || addQty < 1) return refreshUI();
 
-			const stockRow = findStockItem(prodId);
-			const firstImg = document.querySelector("[data-carrusel-wrapper] img, .div3 img, .div2 img");
-			const fallbackImg = firstImg ? firstImg.getAttribute("src") || "" : "";
-
+			const row = getStockItem(prodId);
+			const heading = form.querySelector("h1, h2, h3, h4")?.textContent.trim() || "";
+			const talla = sizeSelect?.value.trim() || "";
 			const items = loadCart();
-			const existing = items.find((it) => String(it.id) === String(prodId));
+			const existing = items.find((it) => it.id === prodId);
 
-			const itemData = {
-				id: stockRow ? stockRow.id : prodId,
-				nombre: getDisplayName(stockRow),
-				precio: stockRow ? parsePrice(stockRow.precio) : 0,
-				url: stockRow && stockRow.url ? stockRow.url : window.location.pathname,
-				imagen: stockRow && stockRow.imagen ? stockRow.imagen : fallbackImg,
+			const data = {
+				id: prodId,
+				nombre: row?.nombre || (talla ? `${heading} ${talla}`.trim() : heading),
+				precio: parsePrice(row?.precio),
+				url: row?.url || window.location.pathname,
+				imagen: row?.imagen || document.querySelector("[data-carrusel-wrapper] img, .div3 img, .div2 img")?.getAttribute("src") || "",
 				existencias: maxQty,
-				qty: addQty
+				qty: Math.min(maxQty, (existing?.qty || 0) + addQty)
 			};
 
-			if (existing) {
-				existing.qty = Math.min(maxQty, existing.qty + addQty);
-				existing.nombre = itemData.nombre;
-				existing.precio = itemData.precio;
-				if (itemData.imagen) existing.imagen = itemData.imagen;
-				if (itemData.url) existing.url = itemData.url;
-				existing.existencias = maxQty;
-			} else {
-				items.push(itemData);
-			}
-
+			if (existing) Object.assign(existing, data);
+			else items.push(data);
 			saveCart(items);
 		});
 
-		stockListeners.add(refreshStockUI);
-		refreshStockUI();
+		listeners.add(refreshUI);
+		refreshUI();
 	};
 
-	// --- PÁGINA DE CARRITO (/carrito o carrito.html) ---
+	// --- PÁGINA DE CARRITO ---
 	const initCartPage = () => {
 		const path = window.location.pathname.replace(/\/+$/, "");
-		const isCartPath = path === "/carrito" || path.endsWith("/carrito.html");
-		if (!isCartPath) return;
+		if (path !== "/carrito" && !path.endsWith("/carrito.html")) return;
 
 		const table = document.querySelector("main table");
-		if (!table) return;
-
-		const tbody = table.querySelector("tbody") || table;
-		const templateRow =
-			tbody.querySelector("tr:not(thead tr):not(tfoot tr)") ||
-			table.querySelector("tr:not(thead tr):not(tfoot tr)");
+		const tbody = table?.querySelector("tbody") || table;
+		const templateRow = tbody?.querySelector("tr:not(thead tr):not(tfoot tr)");
 		if (!templateRow) return;
 
-		const rowTemplateClone = templateRow.cloneNode(true);
-		Array.from(tbody.querySelectorAll("tr")).forEach((tr) => tr.remove());
-
-		const tfoot = table.querySelector("tfoot");
-		const buttons = tfoot ? Array.from(tfoot.querySelectorAll("button")) : [];
-		const undoBtn = buttons.find((b) => /deshacer/i.test(b.textContent || "")) || buttons[0] || null;
-		const redoBtn = buttons.find((b) => /rehacer/i.test(b.textContent || "")) || buttons[1] || null;
+		const rowTpl = templateRow.cloneNode(true);
+		const buttons = Array.from(table.querySelectorAll("tfoot button"));
+		const undoBtn = buttons.find((b) => /deshacer/i.test(b.textContent)) || buttons[0];
+		const redoBtn = buttons.find((b) => /rehacer/i.test(b.textContent)) || buttons[1];
+		const envioEl = document.querySelector("[data-envio]");
 
 		const totalHeading = document.querySelector("main .section1 h4");
-		let totalAmountEl = totalHeading
-			? totalHeading.querySelector("[data-carrito-subtotal-display]")
-			: null;
-		if (totalHeading && !totalAmountEl) {
-			totalAmountEl = document.createElement("span");
-			totalAmountEl.setAttribute("data-carrito-subtotal-display", "1");
-			totalAmountEl.style.marginLeft = "8px";
-			totalHeading.appendChild(totalAmountEl);
+		let totalEl = totalHeading?.querySelector("[data-carrito-subtotal-display]");
+		if (totalHeading && !totalEl) {
+			totalEl = document.createElement("span");
+			totalEl.style.marginLeft = "8px";
+			totalHeading.appendChild(totalEl);
 		}
 
 		const history = [loadCart()];
-		let historyIndex = 0;
+		let historyIdx = 0;
 
-		const syncHistoryButtons = () => {
-			if (undoBtn) undoBtn.disabled = historyIndex <= 0;
-			if (redoBtn) redoBtn.disabled = historyIndex >= history.length - 1;
-		};
+		const render = (items) => {
+			tbody.querySelectorAll("tr").forEach((tr) => tr.remove());
 
-		const commitState = (nextItems, recordHistory = true) => {
-			const saved = saveCart(nextItems);
-			if (recordHistory) {
-				history.splice(historyIndex + 1);
-				history.push(saved.map((it) => ({ ...it })));
-				if (history.length > MAX_HISTORY) {
-					history.shift();
-				} else {
-					historyIndex++;
-				}
-			}
-			renderTable(saved);
-			syncHistoryButtons();
-		};
-
-		const updateTotalsDisplay = (items) => {
-			if (totalAmountEl) {
-				totalAmountEl.textContent = formatEur(getCartTotal(items));
-			}
-		};
-
-		const renderTable = (items) => {
-			Array.from(tbody.querySelectorAll("tr")).forEach((tr) => tr.remove());
-
-			items.forEach((item) => {
-				const tr = rowTemplateClone.cloneNode(true);
+			for (const item of items) {
+				const tr = rowTpl.cloneNode(true);
 				const tds = tr.querySelectorAll("td");
-
-				const removeBtn = tr.querySelector("button");
-				const imgEl = tr.querySelector("img");
-				const linkEl = tr.querySelector("a");
+				const pEls = tr.querySelectorAll("p");
+				const img = tr.querySelector("img");
+				const link = tr.querySelector("a");
 				const qtyInput = tr.querySelector('input[type="number"]');
-				const pEls = Array.from(tr.querySelectorAll("p"));
 
-				const priceTd = tr.querySelector('td[data-label*="Precio"]') || tds[3] || null;
-				const subtotalTd = tr.querySelector('td[data-label*="Subtotal"]') || tds[5] || null;
+				if (img) { img.src = item.imagen; img.alt = item.nombre; }
+				if (link) { link.textContent = item.nombre; if (item.url) link.href = item.url; }
+				else if (pEls[0]) pEls[0].textContent = item.nombre;
 
-				const priceP = priceTd ? priceTd.querySelector("p") || priceTd : pEls[1];
-				const subtotalP = subtotalTd ? subtotalTd.querySelector("p") || subtotalTd : pEls[2];
-
-				const envioEl = document.querySelector("[data-envio]");
-
-				if (imgEl) {
-					imgEl.src = item.imagen || "";
-					imgEl.alt = item.nombre;
-				}
-
-				if (linkEl) {
-					linkEl.textContent = item.nombre;
-					if (item.url) linkEl.href = item.url;
-				} else if (pEls[0]) {
-					pEls[0].textContent = item.nombre;
-				}
-
-				if (priceP) {
-					priceP.textContent = formatEur(item.precio);
-				}
+				const priceEl = (tr.querySelector('td[data-label*="Precio"]') || tds[3])?.querySelector("p") || pEls[1];
+				const subEl = (tr.querySelector('td[data-label*="Subtotal"]') || tds[5])?.querySelector("p") || pEls[2];
+				if (priceEl) priceEl.textContent = formatEur(item.precio);
+				if (subEl) subEl.textContent = formatEur(item.precio * item.qty);
 
 				if (qtyInput) {
-					const maxItemQty = Array.isArray(stockCatalog)
-						? Math.min(MAX_QTY, getStockForId(item.id))
-						: Math.min(MAX_QTY, parseStockQty(item.existencias) || MAX_QTY);
+					const max = stockCatalog ? getMaxQty(item.id) : Math.min(MAX_QTY, item.existencias || MAX_QTY);
 					qtyInput.min = "0";
-					qtyInput.max = String(maxItemQty);
-					qtyInput.value = String(Math.min(item.qty, maxItemQty));
-
+					qtyInput.max = String(max);
+					qtyInput.value = String(Math.min(item.qty, max));
 					qtyInput.addEventListener("change", () => {
-						const newQty = clampQty(qtyInput.value, maxItemQty);
-						const current = loadCart();
-						const updated = current
-							.map((it) => (String(it.id) === String(item.id) ? { ...it, qty: newQty } : it))
-							.filter((it) => it.qty > 0);
-						commitState(updated, true);
-					});
-					if (envioEl) {
-						const calQty = items
-							.filter((it) => Number(it.id) === CALENDAR_ID)
-							.reduce((acc, it) => acc + (parseInt(it.qty, 10) || 0), 0);
-						envioEl.textContent = calQty >= FREE_SHIPPING_QTY ? "Envío gratuito" : "Envío: 5€";
-					}
-
-				}
-
-				if (subtotalP) {
-					subtotalP.textContent = formatEur(item.precio * item.qty);
-				}
-
-				if (removeBtn) {
-					removeBtn.addEventListener("click", () => {
-						const current = loadCart();
-						const updated = current.filter((it) => String(it.id) !== String(item.id));
-						commitState(updated, true);
+						const qty = clampQty(qtyInput.value, max);
+						commit(loadCart().map((it) => (it.id === item.id ? { ...it, qty } : it)).filter((it) => it.qty > 0));
 					});
 				}
+
+				tr.querySelector("button")?.addEventListener("click", () => {
+					commit(loadCart().filter((it) => it.id !== item.id));
+				});
 
 				tbody.appendChild(tr);
-			});
+			}
 
-			updateTotalsDisplay(items);
+			if (totalEl) totalEl.textContent = formatEur(getCartTotal(items));
+			if (envioEl) envioEl.textContent = getCalendarQty(items) >= FREE_SHIPPING_QTY ? "Envío gratuito" : "Envío: 5€";
+			if (undoBtn) undoBtn.disabled = historyIdx <= 0;
+			if (redoBtn) redoBtn.disabled = historyIdx >= history.length - 1;
 		};
 
-		if (undoBtn) {
-			undoBtn.addEventListener("click", () => {
-				if (historyIndex <= 0) return;
-				historyIndex--;
-				const snapshot = history[historyIndex].map((it) => ({ ...it }));
-				commitState(snapshot, false);
-			});
-		}
+		const commit = (nextItems, record = true) => {
+			const saved = saveCart(nextItems);
+			if (record) {
+				history.splice(historyIdx + 1);
+				history.push(structuredClone(saved));
+				if (history.length > MAX_HISTORY) history.shift();
+				else historyIdx++;
+			}
+			render(saved);
+		};
 
-		if (redoBtn) {
-			redoBtn.addEventListener("click", () => {
-				if (historyIndex >= history.length - 1) return;
-				historyIndex++;
-				const snapshot = history[historyIndex].map((it) => ({ ...it }));
-				commitState(snapshot, false);
-			});
-		}
+		undoBtn?.addEventListener("click", () => historyIdx > 0 && commit(structuredClone(history[--historyIdx]), false));
+		redoBtn?.addEventListener("click", () => historyIdx < history.length - 1 && commit(structuredClone(history[++historyIdx]), false));
 
-		stockListeners.add(() => {
-			const latest = loadCart();
-			renderTable(latest);
-			syncHistoryButtons();
-		});
-
-		renderTable(loadCart());
-		syncHistoryButtons();
+		listeners.add(() => render(loadCart()));
+		render(loadCart());
 	};
 
-	// --- PÁGINA DE FINALIZAR COMPRA (/finalizar-compra o finalizar-compra.html) ---
+	// --- PÁGINA DE FINALIZAR COMPRA ---
 	const initCheckoutSummary = () => {
 		const path = window.location.pathname.replace(/\/+$/, "");
-		const isCheckoutPath =
-			path === "/finalizar-compra" || path.endsWith("/finalizar-compra.html");
-		if (!isCheckoutPath) return;
+		if (path !== "/finalizar-compra" && !path.endsWith("/finalizar-compra.html")) return;
 
-		const summaryBox = document.querySelector("#div1 table tbody");
-		if (!summaryBox) return;
-
-		const rows = Array.from(summaryBox.querySelectorAll("tr"));
+		const tbody = document.querySelector("#div1 table tbody");
+		const rows = Array.from(tbody?.querySelectorAll("tr") || []);
 		if (rows.length < 4) return;
 
-		const itemTemplateRow = rows[0].cloneNode(true);
-		const subtotalRow = rows[rows.length - 3];
-		const shippingRow = rows[rows.length - 2];
-		const totalRow = rows[rows.length - 1];
-		const staticTailRows = [subtotalRow, shippingRow, totalRow];
+		const itemTpl = rows[0].cloneNode(true);
+		const [subtotalRow, shippingRow, totalRow] = rows.slice(-3);
 
-		const renderSummary = () => {
-			Array.from(summaryBox.querySelectorAll("tr")).forEach((tr) => {
-				if (!staticTailRows.includes(tr)) tr.remove();
-			});
+		const render = () => {
+			rows.slice(0, -3).forEach((tr) => tr.remove());
+			tbody.querySelectorAll("tr[data-dynamic]").forEach((tr) => tr.remove());
 
 			const items = loadCart();
 			const subtotal = getCartTotal(items);
-			const calendarQty = items
-				.filter((it) => Number(it.id) === CALENDAR_ID)
-				.reduce((acc, it) => acc + (parseInt(it.qty, 10) || 0), 0);
-			const freeShipping = calendarQty >= FREE_SHIPPING_QTY;
-			const shipping = items.length > 0 ? (freeShipping ? 0 : SHIPPING_EUR) : 0;
+			const freeShip = getCalendarQty(items) >= FREE_SHIPPING_QTY;
+			const shipping = items.length ? (freeShip ? 0 : SHIPPING_EUR) : 0;
 			const total = subtotal + shipping;
 
-			items.forEach((item) => {
-				const tr = itemTemplateRow.cloneNode(true);
-				const tds = tr.querySelectorAll("td");
-				const nameP = tds[0] ? tds[0].querySelector("p") || tds[0] : null;
-				const lineSubP = tds[1] ? tds[1].querySelector("p") || tds[1] : null;
+			for (const item of items) {
+				const tr = itemTpl.cloneNode(true);
+				tr.dataset.dynamic = "1";
+				const [tdName, tdSub] = tr.querySelectorAll("td");
+				const nameEl = tdName?.querySelector("p") || tdName;
+				const subEl = tdSub?.querySelector("p") || tdSub;
 
-				if (nameP) {
-					nameP.innerHTML = "";
-					nameP.appendChild(document.createTextNode(item.nombre));
-					nameP.appendChild(document.createElement("br"));
-					nameP.appendChild(document.createTextNode(`x${item.qty}`));
-				}
-				if (lineSubP) {
-					lineSubP.textContent = formatEur(item.precio * item.qty);
-				}
-
-				summaryBox.insertBefore(tr, subtotalRow);
-			});
-
-			const subtotalValueEl =
-				subtotalRow.querySelector("td:last-child p") || subtotalRow.querySelector("td:last-child");
-			if (subtotalValueEl) subtotalValueEl.textContent = formatEur(subtotal);
-
-			const shippingValueEl =
-				shippingRow.querySelector("td:last-child em, td:last-child p") ||
-				shippingRow.querySelector("td:last-child");
-			if (shippingValueEl) {
-				shippingValueEl.textContent =
-					items.length > 0
-					? freeShipping
-					? "Envío gratuito"
-					: `Estándar: ${formatEur(SHIPPING_EUR)}`
-					: formatEur(0);
+				if (nameEl) nameEl.replaceChildren(item.nombre, document.createElement("br"), `x${item.qty}`);
+				if (subEl) subEl.textContent = formatEur(item.precio * item.qty);
+				tbody.insertBefore(tr, subtotalRow);
 			}
 
-			const vatIncluded = total - total / (1 + VAT_RATE);
-			const totalValueEl =
-				totalRow.querySelector("td:last-child p") || totalRow.querySelector("td:last-child");
-			if (totalValueEl) {
-				totalValueEl.innerHTML = "";
-				totalValueEl.appendChild(document.createTextNode(`${formatEur(total)} `));
+			const subVal = subtotalRow.querySelector("td:last-child p, td:last-child");
+			const shipVal = shippingRow.querySelector("td:last-child em, td:last-child p, td:last-child");
+			const totVal = totalRow.querySelector("td:last-child p, td:last-child");
+
+			if (subVal) subVal.textContent = formatEur(subtotal);
+			if (shipVal) shipVal.textContent = !items.length ? formatEur(0) : freeShip ? "Envío gratuito" : `Estándar: ${formatEur(SHIPPING_EUR)}`;
+			if (totVal) {
 				const small = document.createElement("small");
-				small.textContent = `(incluye ${formatEur(vatIncluded)} IVA)`;
-				totalValueEl.appendChild(small);
+				small.textContent = `(incluye ${formatEur(total - total / (1 + VAT_RATE))} IVA)`;
+				totVal.replaceChildren(`${formatEur(total)} `, small);
 			}
 		};
 
-		stockListeners.add(renderSummary);
-		renderSummary();
+		listeners.add(render);
+		render();
 	};
 
-	const init = () => {
-		updateNavbarTotal();
-		window.matchMedia(MOBILE_NAV_QUERY).addEventListener("change", () => {
-			updateNavbarTotal();
+	updateNavbar();
+	MOBILE_MQ.addEventListener("change", () => updateNavbar());
+	initProductPage();
+	initCartPage();
+	initCheckoutSummary();
+
+	fetch("/stock", { cache: "no-store" })
+		.then((r) => (r.status === 429 ? null : r.ok ? r.json() : Promise.reject()))
+		.then((data) => {
+			if (!data) return;
+			stockCatalog = Array.isArray(data) ? data : [];
+			stockFailed = false;
+			reconcileStock();
+			listeners.forEach((fn) => fn());
+		})
+		.catch(() => {
+			stockCatalog = null;
+			stockFailed = true;
+			reconcileStock();
+			listeners.forEach((fn) => fn());
 		});
-		initProductPage();
-		initCartPage();
-		initCheckoutSummary();
-		fetchStock();
-	};
-
-	if (document.readyState === "loading") {
-		document.addEventListener("DOMContentLoaded", init);
-	} else {
-		init();
-	}
-})();
+});
