@@ -10,6 +10,11 @@ dev:
 		-e 's|^([[:space:]]*)(const stripe = Stripe\("pk_live_[^"]+"\);)|\1/* \2 */|' \
 		-e 's|^([[:space:]]*)/\*[[:space:]]*(const stripe = Stripe\("pk_test_[^"]+"\);)[[:space:]]*\*/|\1\2|' \
 		output/form_finalizar.js
+	# usa la sitekey test
+	sed -i \
+		-e 's|<!--\(<div class="cf-turnstile".*1x00000000000000000000AA.*</div>\)-->|\1|' \
+		-e 's|^\([[:space:]]*\)\(<div class="cf-turnstile".*0x4.*</div>\)|\1<!--\2-->|' \
+		output/finalizar-compra.html
 	wrangler dev --test-scheduled
 
 deploy:
@@ -18,6 +23,11 @@ deploy:
 		-e 's|^([[:space:]]*)/\*[[:space:]]*(const stripe = Stripe\("pk_live_[^"]+"\);)[[:space:]]*\*/|\1\2|' \
 		-e 's|^([[:space:]]*)(const stripe = Stripe\("pk_test_[^"]+"\);)|\1/* \2 */|' \
 		output/form_finalizar.js
+	# usa la sitekey live
+	sed -i \
+		-e 's|^\([[:space:]]*\)\(<div class="cf-turnstile".*1x00000000000000000000AA.*</div>\)|\1<!--\2-->|' \
+		-e 's|<!--\(<div class="cf-turnstile".*0x4.*</div>\)-->|\1|' \
+		output/finalizar-compra.html
 	wrangler deploy
 
 webhook-listen:

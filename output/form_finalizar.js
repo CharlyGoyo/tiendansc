@@ -7,7 +7,7 @@ document.addEventListener("DOMContentLoaded", () =>{
 	/* la prod: */
 	/* const stripe = Stripe("pk_live_51IpxiEKxW3EJJngYtW77X6WrSwI2SFESLn9PLKb43B467iGwhDDzSGLbmoaSUtqSo7u65m7AZkv8QUU7bPTXWDdk00QFeLeWVz"); */
 	/* la test: */
-	const stripe = Stripe("pk_test_51UEw8wCNOpaMFlfCDyRbkzqTLjgg93t5GI14zJokS57xxdRfAOoLvlGzX6afI1k7NMtMmsAWISQEqGs9nVcNzQp900m3hw8J6Y");
+	const stripe = Stripe("pk_test_51IpxiEKxW3EJJngYsyTZxA5ucZew27K0OWNvVHw99VDjmC0qzTaX008fi6tRpKE0Me3M7H00F3PAOgOwIVyVH5VR00HrqXGkaT");
 
 	const elements = stripe.elements({
 		mode: "payment",
@@ -88,6 +88,7 @@ document.addEventListener("DOMContentLoaded", () =>{
 
 		const payload = {
 			...Object.fromEntries(new FormData(form)),
+			"cf-turnstile-response": document.querySelector('[name="cf-turnstile-response"]')?.value || "",
 			items: cart
 		};
 

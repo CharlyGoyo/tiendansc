@@ -30,7 +30,7 @@ export async function handleWebhook(request, env) {
 		});
 
 	if (evento.type === "payment_intent.canceled") {
-		console.log("canceló el pago");
+		console.log(`${meta.nombre} ha cancelado el pago de ${evento.data.object.amount} céntimos`);
 		const { meta: dbMeta } = await env.DB
 			.prepare("INSERT OR IGNORE INTO webhook_cancelados (id, created_at) VALUES (?, ?)")
 			.bind(evento.data.object.id, Date.now())
@@ -52,6 +52,7 @@ export async function handleWebhook(request, env) {
 	}
 
 	if (evento.type !== "payment_intent.succeeded") {
+		console.log("no nos interesa este webhook");
 		return Response.json({ received: true });
 	}
 	console.log("confirmó el pago");

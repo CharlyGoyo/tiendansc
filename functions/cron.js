@@ -63,7 +63,7 @@ export async function handleCron(event, env) {
 		].join("\r\n");
 
 		await env.EMAIL.send(
-			new EmailMessage(rawMime)
+			new EmailMessage(env.PEDIDOS_SENDER_EMAIL, env.PEDIDOS_RECEIVER_EMAIL, rawMime)
 		);
 
 		await env.DB.batch(

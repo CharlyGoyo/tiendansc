@@ -117,7 +117,7 @@ export async function handleIntent(request, env) {
 		}
 
 		if (err.message === "OUT_OF_STOCK") {
-			console.log("no hay stock suficiente");
+			console.log("el error es que no hay stock");
 			return Response.json({ error: "Sin stock suficiente" }, { status: 409 });
 		}
 		console.log("HEMOS PELAO por algo del stripe");

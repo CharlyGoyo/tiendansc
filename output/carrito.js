@@ -308,9 +308,9 @@ document.addEventListener("DOMContentLoaded", () => {
 				tbody.insertBefore(tr, subtotalRow);
 			}
 
-			const subVal = subtotalRow.querySelector("td:last-child p, td:last-child");
-			const shipVal = shippingRow.querySelector("td:last-child em, td:last-child p, td:last-child");
-			const totVal = totalRow.querySelector("td:last-child p, td:last-child");
+			const subVal = subtotalRow.querySelector("td:last-child p") || subtotalRow.querySelector("td:last-child");
+			const shipVal = shippingRow.querySelector("td:last-child em") || shippingRow.querySelector("td:last-child p") || shippingRow.querySelector("td:last-child");
+			const totVal = totalRow.querySelector("td:last-child p") || totalRow.querySelector("td:last-child");
 
 			if (subVal) subVal.textContent = formatEur(subtotal);
 			if (shipVal) shipVal.textContent = !items.length ? formatEur(0) : freeShip ? "Envío gratuito" : `Estándar: ${formatEur(SHIPPING_EUR)}`;
