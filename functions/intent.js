@@ -24,7 +24,6 @@ export async function handleIntent(request, env) {
 		})
 	});
 
-	console.log(env.TURNSTILE_SECRET);
 	const verifyData = await verifyRes.json();
 	if (!verifyData.success) {
 		console.log("ups, tenemos un bot mi gente");
@@ -99,7 +98,6 @@ export async function handleIntent(request, env) {
 		return Response.json({ error: "Error creando el intento de pago" }, { status: 500 });
 	}
 
-	/* 3. Reservar stock + insertar en reserved en un único batch atómico */
 	console.log("vamos a reservar el stock");
 	try {
 		await env.DB.batch([

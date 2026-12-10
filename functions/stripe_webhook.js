@@ -17,6 +17,7 @@ export async function handleWebhook(request, env) {
 	const pi = evento.data.object;
 	const meta = pi.metadata || {};
 	if (meta.tipo !== "tienda") {
+		console.log("no es de tienda");
 		return Response.json({ received: true });
 	}
 
@@ -60,7 +61,7 @@ export async function handleWebhook(request, env) {
 	}
 
 	if (evento.type !== "payment_intent.succeeded") {
-		console.log("el webhook no es canceled ni succeeded");
+		console.log("este tipo de webhook no nos interesa");
 		return Response.json({ received: true });
 	}
 
