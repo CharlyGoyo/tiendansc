@@ -19,6 +19,7 @@ document.addEventListener("DOMContentLoaded", () => {
 	const getStockItem = (id) => stockCatalog?.find((r) => String(r.id) === String(id)) || null;
 	const getMaxQty = (id) => (stockFailed || !stockCatalog ? 0 : Math.min(MAX_QTY, Math.floor(Number(getStockItem(id)?.existencias)) || 0));
 	const getCartTotal = (items) => items.reduce((acc, it) => acc + it.precio * it.qty, 0);
+	const getCartCount = (items) => items.reduce((acc, it) => acc + it.qty, 0);
 	const getCalendarQty = (items) => items.find((it) => Number(it.id) === CALENDAR_ID)?.qty ?? 0;
 
 	const loadCart = () => {
@@ -26,12 +27,15 @@ document.addEventListener("DOMContentLoaded", () => {
 			const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
 			if (!Array.isArray(raw)) return [];
 			const map = new Map();
+			let totalQty = 0;
 			for (const it of raw) {
 				const id = Number(it?.id);
 				const existencias = Math.max(0, Math.floor(Number(it?.existencias)) || 0);
-				const qty = clampQty(it?.qty, existencias || MAX_QTY);
-				if (!Number.isInteger(id) || id <= 0 || qty <= 0) continue;
 				const prev = map.get(id);
+				const room = MAX_QTY - totalQty;
+				const qty = clampQty(it?.qty, Math.min(existencias || MAX_QTY, room));
+				if (!Number.isInteger(id) || id <= 0 || qty <= 0) continue;
+				totalQty += qty;
 				map.set(id, {
 					id,
 					nombre: String(it.nombre || ""),
@@ -39,7 +43,7 @@ document.addEventListener("DOMContentLoaded", () => {
 					url: String(it.url || ""),
 					imagen: String(it.imagen || ""),
 					existencias,
-					qty: clampQty((prev?.qty || 0) + qty, existencias || MAX_QTY)
+					qty: (prev?.qty || 0) + qty
 				});
 			}
 			return [...map.values()];
@@ -117,48 +121,75 @@ document.addEventListener("DOMContentLoaded", () => {
 			sizeSelect.after(stockMsg);
 		}
 
+		const toast = document.createElement("div");
+		toast.textContent = "Artículo añadido al carrito";
+		toast.style.cssText = "position:fixed;bottom:24px;left:50%;transform:translate(-50%,16px);background:#fff;color:green;border:1px solid green;padding:10px 20px;font-family:'Montserrat', sans-serif;width:auto;border-radius:6px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,.15);opacity:0;pointer-events:none;transition:opacity .3s ease,transform .3s ease;z-index:9999";
+		document.body.appendChild(toast);
+		let toastTimer;
+
+		const showToast = () => {
+			clearTimeout(toastTimer);
+			toast.style.opacity = "1";
+			toast.style.transform = "translate(-50%,0)";
+			toastTimer = setTimeout(() => {
+				toast.style.opacity = "0";
+				toast.style.transform = "translate(-50%,16px)";
+			}, 2500);
+		};
+
 		const getProdId = () => sizeSelect
 			? sizeSelect.options[sizeSelect.selectedIndex]?.dataset.producto?.trim() || ""
 			: form.dataset.producto?.trim() || "";
 
+		const getRemainingQty = (id) => {
+			const cart = loadCart();
+			const totalStock = getMaxQty(id);
+			const inCartItem = cart.find((it) => it.id === Number(id))?.qty || 0;
+			const totalCartQty = getCartCount(cart);
+			return Math.max(0, Math.min(totalStock - inCartItem, MAX_QTY - totalCartQty));
+		};
+
 		const refreshUI = () => {
 			const ready = Boolean(stockCatalog || stockFailed);
 			const talla = sizeSelect?.value.trim() || "";
-			const maxQty = ready && (!sizeSelect || talla) ? getMaxQty(getProdId()) : 0;
+			const prodId = getProdId();
+			const totalStock = ready && (!sizeSelect || talla) ? getMaxQty(prodId) : 0;
+			const maxAdd = ready && (!sizeSelect || talla) ? getRemainingQty(prodId) : 0;
 
 			if (qtyInput) {
 				qtyInput.min = "0";
-				qtyInput.max = String(maxQty);
-				qtyInput.value = maxQty <= 0 ? "0" : String(Math.max(1, clampQty(qtyInput.value || 1, maxQty)));
+				qtyInput.max = String(maxAdd);
+				qtyInput.value = maxAdd <= 0 ? "0" : String(Math.max(1, clampQty(qtyInput.value || 1, maxAdd)));
 			}
 
 			if (sizeSelect) {
 				const showMsg = ready && talla;
-				sizeSelect.setCustomValidity(!showMsg || maxQty > 0 ? "" : "No hay existencias.");
+				sizeSelect.setCustomValidity(!showMsg || totalStock > 0 ? "" : "No hay existencias.");
 				if (stockMsg) {
-					stockMsg.textContent = showMsg ? (maxQty > 0 ? "Hay existencias." : "No hay existencias.") : "";
-					stockMsg.style.color = showMsg ? (maxQty > 0 ? "green" : "red") : "";
+					stockMsg.textContent = showMsg ? (totalStock > 0 ? "Hay existencias." : "No hay existencias.") : "";
+					stockMsg.style.color = showMsg ? (totalStock > 0 ? "green" : "red") : "";
 				}
 			}
 
-			if (submitBtn) submitBtn.disabled = maxQty <= 0 || (qtyInput ? Number(qtyInput.value) < 1 : false);
+			if (submitBtn) submitBtn.disabled = maxAdd <= 0 || (qtyInput ? Number(qtyInput.value) < 1 : false);
 		};
 
 		sizeSelect?.addEventListener("change", refreshUI);
 		["input", "change"].forEach((ev) => qtyInput?.addEventListener(ev, () => {
 			if (ev === "input" && qtyInput.value === "") return;
-			const maxQty = getMaxQty(getProdId());
-			const val = clampQty(qtyInput.value, maxQty);
+			const maxAdd = getRemainingQty(getProdId());
+			const val = clampQty(qtyInput.value, maxAdd);
 			qtyInput.value = String(val);
-			if (submitBtn) submitBtn.disabled = maxQty <= 0 || val < 1;
+			if (submitBtn) submitBtn.disabled = maxAdd <= 0 || val < 1;
 		}));
 
 		form.addEventListener("submit", (e) => {
 			e.preventDefault();
 			const prodId = Number(getProdId());
-			const maxQty = getMaxQty(prodId);
-			const addQty = qtyInput ? clampQty(qtyInput.value, maxQty) : 1;
-			if (!prodId || maxQty <= 0 || addQty < 1) return refreshUI();
+			const maxStock = getMaxQty(prodId);
+			const maxAdd = getRemainingQty(prodId);
+			const addQty = qtyInput ? clampQty(qtyInput.value, maxAdd) : 1;
+			if (!prodId || maxAdd <= 0 || addQty < 1) return refreshUI();
 
 			const row = getStockItem(prodId);
 			const heading = form.querySelector("h1, h2, h3, h4")?.textContent.trim() || "";
@@ -172,13 +203,15 @@ document.addEventListener("DOMContentLoaded", () => {
 				precio: parsePrice(row?.precio),
 				url: row?.url || window.location.pathname,
 				imagen: row?.imagen || document.querySelector("[data-carrusel-wrapper] img, .div3 img, .div2 img")?.getAttribute("src") || "",
-				existencias: maxQty,
-				qty: Math.min(maxQty, (existing?.qty || 0) + addQty)
+				existencias: maxStock,
+				qty: Math.min(maxStock, (existing?.qty || 0) + addQty)
 			};
 
 			if (existing) Object.assign(existing, data);
 			else items.push(data);
 			saveCart(items);
+			refreshUI();
+			showToast();
 		});
 
 		listeners.add(refreshUI);
@@ -233,7 +266,8 @@ document.addEventListener("DOMContentLoaded", () => {
 				if (subEl) subEl.textContent = formatEur(item.precio * item.qty);
 
 				if (qtyInput) {
-					const max = stockCatalog ? getMaxQty(item.id) : Math.min(MAX_QTY, item.existencias || MAX_QTY);
+					const itemStock = stockCatalog ? getMaxQty(item.id) : Math.min(MAX_QTY, item.existencias || MAX_QTY);
+					const max = Math.min(itemStock, item.qty + Math.max(0, MAX_QTY - getCartCount(items)));
 					qtyInput.min = "0";
 					qtyInput.max = String(max);
 					qtyInput.value = String(Math.min(item.qty, max));
@@ -327,6 +361,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
 	updateNavbar();
 	MOBILE_MQ.addEventListener("change", () => updateNavbar());
+	window.addEventListener("storage", (e) => {
+		if (e.key === STORAGE_KEY) {
+			updateNavbar();
+			listeners.forEach((fn) => fn());
+		}
+	});
+
 	initProductPage();
 	initCartPage();
 	initCheckoutSummary();

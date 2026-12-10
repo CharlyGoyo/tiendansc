@@ -45,10 +45,12 @@ export async function handleIntent(request, env) {
 	}
 
 	const items = [];
+	let totalQty = 0;
 	for (const it of body.items) {
 		const id = Number(it?.id);
 		const qty = Number(it?.qty);
-		if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) {
+		totalQty += qty;
+		if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(qty) || qty < 1 || totalQty > MAX_QTY) {
 			console.log("intentó elegir un número raro de productos - sad");
 			return Response.json({ error: "Datos de artículo no válidos" }, { status: 400 });
 		}
