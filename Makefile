@@ -48,15 +48,16 @@ webhook-listen:
 	stripe listen --forward-to $(URL)/stripe_webhook --all-snapshot
 
 # db local
+# db local
 db-reset:
 	rm -rf .wrangler/state/v3/d1
 	wrangler d1 execute $(DB) --local --file db/schema/stock.sql
 	wrangler d1 execute $(DB) --local --file db/schema/pedidos_csv.sql
-	wrangler d1 execute $(DB) --local --file db/schema/webhook_cancelados.sql
+	wrangler d1 execute $(DB) --local --file db/schema/reserved.sql
 	wrangler d1 execute $(DB) --local --file db/commands/fill.sql
 
 db-dump:
-	wrangler d1 execute $(DB) --local --command="SELECT * FROM stock; SELECT * FROM pedidos_csv;" --json
+	wrangler d1 execute $(DB) --local --command="SELECT * FROM stock; SELECT * FROM pedidos_csv; SELECT * FROM reserved;" --json
 
 # PRUEBA ENDPOINTS
 test: test-stock test-intent test-crons
@@ -90,7 +91,7 @@ test-intent-400:
 # 4. Compra válida con envío (+500 céntimos) -> debe devolver 200 + clientSecret
 test-intent-200-envio:
 	@echo "--- 4. Test 200 (Con envío 5€) ---"
-	@$(CURL_INTENT) -d '{"cf-turnstile-response":"XXXX.DUMMY.TOKEN.XXXX","nombre":"Carlos","apellidos":"Test","direccion1":"C/ Mayor 1","postal":"46001","poblacion":"Valencia","provincia":"Valencia","telefono":"600000000","correo":"test@example.com","items":[{"id":33,"qty":1}]}'
+	@$(CURL_INTENT) -d '{"cf-turnstile-response":"XXXX.DUMMY.TOKEN.XXXX","nombre":"Carlos","apellidos":"Test","direccion1":"C/ Mayor 1","postal":"46001","poblacion":"Valencia","provincia":"Valencia","telefono":"600000000","correo":"test@example.com","items":[{"id":31,"qty":1}]}'
 
 # 5. Compra válida >= 8 calendarios (id 33) -> envío gratis (0€) -> debe devolver 200
 test-intent-200-gratis:
@@ -100,7 +101,7 @@ test-intent-200-gratis:
 # 6. Sin stock suficiente -> debe devolver 409 y no descontar nada
 test-intent-409:
 	@echo "--- 6. Test 409 (OUT_OF_STOCK) ---"
-	@$(CURL_INTENT) -d '{"cf-turnstile-response":"XXXX.DUMMY.TOKEN.XXXX","nombre":"Carlos","apellidos":"Test","direccion1":"C/ Mayor 1","postal":"46001","poblacion":"Valencia","provincia":"Valencia","telefono":"600000000","correo":"test@example.com","items":[{"id":33,"qty":100}]}'
+	@$(CURL_INTENT) -d '{"cf-turnstile-response":"XXXX.DUMMY.TOKEN.XXXX","nombre":"Carlos","apellidos":"Test","direccion1":"C/ Mayor 1","postal":"46001","poblacion":"Valencia","provincia":"Valencia","telefono":"600000000","correo":"test@example.com","items":[{"id":33,"qty":29}]}'
 
 test-crons:
 	curl -s "$(URL)/__scheduled?cron=*/5+*+*+*+*"
@@ -130,13 +131,14 @@ test-wh-cancel-dup:
 		-d "metadata[tipo]=tienda" \
 		-d "metadata[items]=1:2,33:1" | jq -r .id); \
 	echo "Creado: $$PI"; \
+	wrangler d1 execute $(DB) --local --command="INSERT INTO reserved (pi_id, items, status, created_at) VALUES ('$$PI', '1:2,33:1', 'reserved', 1000);" >/dev/null; \
 	stripe payment_intents cancel $$PI >/dev/null; \
 	sleep 2; \
-	echo "Reenviando el mismo evento desde Stripe para probar 'lo tengo repe':"; \
+	echo "Reenviando el mismo evento desde Stripe para probar deduplicación:"; \
 	EVT=$$(stripe events list --limit 1 --type payment_intent.canceled | jq -r '.data[0].id'); \
 	stripe events resend $$EVT >/dev/null; \
 	sleep 2; \
-	wrangler d1 execute $(DB) --local --command="SELECT id, existencias FROM stock WHERE id IN (1, 33); SELECT * FROM webhook_cancelados WHERE id='$$PI';"
+	wrangler d1 execute $(DB) --local --command="SELECT id, existencias FROM stock WHERE id IN (1, 33); SELECT * FROM reserved WHERE pi_id='$$PI';"
 
 # 4. Pago completado -> inserta fila CSV en pedidos_csv y respeta comillas escapadas
 test-wh-succeeded:

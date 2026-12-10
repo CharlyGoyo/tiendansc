@@ -7,8 +7,8 @@ import { mandarCorreo } from "./chapuza.js";
 const ROUTES = {
 	"/intent": handleIntent,
 	"/stock": handleStock,
-	"/stripe_webhook": handleWebhook,
-	"/chapuza": mandarCorreo
+	"/stripe_webhook": handleWebhook
+	/* "/chapuza": mandarCorreo */
 };
 
 export default {

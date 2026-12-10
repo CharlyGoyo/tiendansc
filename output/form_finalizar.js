@@ -5,9 +5,9 @@ document.addEventListener("DOMContentLoaded", () =>{
 	const params = new URLSearchParams(window.location.search);
 
 	/* la prod: */
-	const stripe = Stripe("pk_live_51IpxiEKxW3EJJngYtW77X6WrSwI2SFESLn9PLKb43B467iGwhDDzSGLbmoaSUtqSo7u65m7AZkv8QUU7bPTXWDdk00QFeLeWVz");
+	/* const stripe = Stripe("pk_live_51IpxiEKxW3EJJngYtW77X6WrSwI2SFESLn9PLKb43B467iGwhDDzSGLbmoaSUtqSo7u65m7AZkv8QUU7bPTXWDdk00QFeLeWVz"); */
 	/* la test: */
-	/* const stripe = Stripe("pk_test_51IpxiEKxW3EJJngYsyTZxA5ucZew27K0OWNvVHw99VDjmC0qzTaX008fi6tRpKE0Me3M7H00F3PAOgOwIVyVH5VR00HrqXGkaT"); */
+	const stripe = Stripe("pk_test_51IpxiEKxW3EJJngYsyTZxA5ucZew27K0OWNvVHw99VDjmC0qzTaX008fi6tRpKE0Me3M7H00F3PAOgOwIVyVH5VR00HrqXGkaT");
 
 	const elements = stripe.elements({
 		mode: "payment",
@@ -42,6 +42,7 @@ document.addEventListener("DOMContentLoaded", () =>{
 		statusTxt.textContent = msg;
 		statusTxt.style.color = color;
 		statusTxt.hidden = false;
+		statusTxt.scrollIntoView({ behavior: "smooth", block: "center" });
 	};
 
 	setStatus("");
@@ -50,8 +51,11 @@ document.addEventListener("DOMContentLoaded", () =>{
 	if (!form || !submitBtn) return;
 
 	const termsCheckbox = document.querySelector('input[name="terminos"]');
+	const provInput = form.querySelector('[name="provincia"]');
+	const validProvs = new Set([...document.querySelectorAll("#datalist1 option")].map((o) => o.value));
 
 	const validateFields = () => {
+		provInput.setCustomValidity(validProvs.has(provInput.value) ? "" : "Elige una provincia de la lista");
 		let valid = form.checkValidity();
 		if (!termsCheckbox.checked) valid = false;
 		if (cart.length === 0) valid = false;

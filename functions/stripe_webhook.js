@@ -5,8 +5,6 @@ export async function handleWebhook(request, env) {
 	const rawBody = await request.text();
 	const sigHeader = request.headers.get("stripe-signature");
 
-	console.log("llegó un webhook mi gente");
-	console.log("sig:", sigHeader?.slice(0, 25), "secret:", env.STRIPE_WEBHOOK_SECRET?.slice(0, 10), "len:", env.STRIPE_WEBHOOK_SECRET?.length);
 	const evento = await stripe.webhooks.constructEventAsync(
 		rawBody,
 		sigHeader,
@@ -14,50 +12,44 @@ export async function handleWebhook(request, env) {
 		undefined,
 		Stripe.createSubtleCryptoProvider()
 	);
+	console.log(`llegó un webhook: ${evento.type}`);
 
-	const meta = evento.data.object.metadata || {};
-	if (meta.tipo !== "tienda"){
-		console.log("no es de tienda");
+	const pi = evento.data.object;
+	const meta = pi.metadata || {};
+	if (meta.tipo !== "tienda") {
 		return Response.json({ received: true });
 	}
-	console.log("es de tienda");
 
-	const reserved = (meta.items || "")
-		.split(",")
-		.filter(Boolean)
-		.map((pair) => {
+	if (evento.type === "payment_intent.canceled") {
+		console.log(`${meta.nombre} ha cancelado pago de ${pi.amount} céntimos`);
+		const items = (meta.items || "").split(",").map((pair) => {
 			const [id, qty] = pair.split(":").map(Number);
 			return { id, qty };
 		});
 
-	if (evento.type === "payment_intent.canceled") {
-		console.log(`${meta.nombre} ha cancelado el pago de ${evento.data.object.amount} céntimos`);
-		const { meta: dbMeta } = await env.DB
-			.prepare("INSERT OR IGNORE INTO webhook_cancelados (id, created_at) VALUES (?, ?)")
-			.bind(evento.data.object.id, Date.now())
-			.run();
+		const results = await env.DB.batch([
+			...items.map((r) =>
+				env.DB.prepare(
+					"UPDATE stock SET existencias = existencias + ? WHERE id = ? AND EXISTS (SELECT 1 FROM reserved WHERE pi_id = ? AND status = 'reserved')"
+				).bind(r.qty, r.id, pi.id)
+			),
+			env.DB.prepare("UPDATE reserved SET status = 'canceled' WHERE pi_id = ? AND status = 'reserved'").bind(pi.id)
+		]);
+		console.log(results.at(-1).meta.changes === 0 ? "lo tengo repe" : "devolvemos a stock");
 
-		if (dbMeta.changes === 0) {
-			console.log("lo tengo repe");
-			return Response.json({ received: true });
-		} 
-
-		console.log("sacamos stock de reserva");
-		for (const r of reserved) {
-			await env.DB
-				.prepare("UPDATE stock SET existencias = existencias + ? WHERE id = ?")
-				.bind(r.qty, r.id)
-				.run();
-		}
 		return Response.json({ received: true });
 	}
 
 	if (evento.type !== "payment_intent.succeeded") {
-		console.log("no nos interesa este webhook");
+		console.log("el webhook no es canceled ni succeeded");
 		return Response.json({ received: true });
 	}
-	console.log("confirmó el pago");
-	console.log("preparamos fila del csv para el correo automágico");
+
+	const reserved = (meta.items || "").split(",").map((pair) => {
+		const [id, qty] = pair.split(":").map(Number);
+		return { id, qty };
+	});
+
 	const { results: stockRows } = await env.DB
 		.prepare(`SELECT id, nombre FROM stock WHERE id IN (${reserved.map(() => "?").join(",")})`)
 		.bind(...reserved.map((r) => r.id))
@@ -65,12 +57,12 @@ export async function handleWebhook(request, env) {
 
 	const namesById = Object.fromEntries(stockRows.map((s) => [s.id, s.nombre]));
 	const articuloTxt = reserved.map((r) => `${r.qty}x ${namesById[r.id] || `#${r.id}`}`).join(", ");
-	const amountEur = ((evento.data.object.amount ?? 0) / 100).toFixed(2);
-	const ref = evento.data.object.id;
+	const amountEur = ((pi.amount ?? 0) / 100).toFixed(2);
 
+	console.log("preparamos la fila csv");
 	const esc = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
 	const csvRow = [
-		ref,
+		pi.id,
 		env.PACKLINK_SENDER_NAME || "",
 		env.PACKLINK_SENDER_SURNAME || "",
 		env.PACKLINK_SENDER_COMPANY || "",
@@ -92,7 +84,7 @@ export async function handleWebhook(request, env) {
 		meta.provincia || "",
 		meta.region || "ES",
 		meta.telefono || "",
-		evento.data.object.receipt_email || meta.email || "",
+		pi.receipt_email || meta.email || "",
 		"",
 		articuloTxt,
 		amountEur,
@@ -102,13 +94,11 @@ export async function handleWebhook(request, env) {
 		""
 	].map(esc).join(";");
 
-	const { meta: dbMeta } = await env.DB
-		.prepare("INSERT OR IGNORE INTO pedidos_csv (id, csv_row, sent, created_at) VALUES (?, ?, 0, ?)")
-		.bind(ref, csvRow, Date.now())
-		.run();
-	if (dbMeta.changes === 0){
-		console.log("lo tengo repe");
-	}
+	console.log("metemos fila csv en DB y confirmamos pago");
+	await env.DB.batch([
+		env.DB.prepare("UPDATE reserved SET status = 'confirmed' WHERE pi_id = ?").bind(pi.id),
+		env.DB.prepare("INSERT OR IGNORE INTO pedidos_csv (id, csv_row, sent, created_at) VALUES (?, ?, 0, ?)").bind(pi.id, csvRow, Date.now())
+	]);
 
 	return Response.json({ received: true });
 }

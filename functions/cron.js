@@ -76,7 +76,7 @@ export async function handleCron(event, env) {
 		const tenDaysAgo = Date.now() - 864_000_000;
 		await env.DB.batch([
 			env.DB.prepare("DELETE FROM pedidos_csv WHERE sent = 1 AND created_at <= ?").bind(tenDaysAgo),
-			env.DB.prepare("DELETE FROM webhook_cancelados WHERE created_at <= ?").bind(tenDaysAgo)
+			env.DB.prepare("DELETE FROM reserved WHERE status IN ('confirmed', 'canceled') AND created_at <= ?").bind(tenDaysAgo)
 		]);
 	}
 
