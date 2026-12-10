@@ -6,6 +6,7 @@ export async function handleWebhook(request, env) {
 	const sigHeader = request.headers.get("stripe-signature");
 
 	console.log("llegó un webhook mi gente");
+	console.log("sig:", sigHeader?.slice(0, 25), "secret:", env.STRIPE_WEBHOOK_SECRET?.slice(0, 10), "len:", env.STRIPE_WEBHOOK_SECRET?.length);
 	const evento = await stripe.webhooks.constructEventAsync(
 		rawBody,
 		sigHeader,
@@ -101,10 +102,13 @@ export async function handleWebhook(request, env) {
 		""
 	].map(esc).join(";");
 
-	await env.DB
+	const { meta: dbMeta } = await env.DB
 		.prepare("INSERT OR IGNORE INTO pedidos_csv (id, csv_row, sent, created_at) VALUES (?, ?, 0, ?)")
 		.bind(ref, csvRow, Date.now())
 		.run();
+	if (dbMeta.changes === 0){
+		console.log("lo tengo repe");
+	}
 
 	return Response.json({ received: true });
 }

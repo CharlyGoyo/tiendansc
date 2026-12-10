@@ -2,12 +2,13 @@ compatibility_date = "2026-10-07"
 name = "tiendansc"
 main = "functions/index.js"
 compatibility_flags = ["nodejs_compat"]
+preview_urls = false
 
 [assets]
 binding = "ASSETS"
 directory = "output"
 not_found_handling = "404-page"
-run_worker_first = ["/stock", "/intent", "/stripe_webhook"]
+run_worker_first = ["/stock", "/intent", "/stripe_webhook", "/chapuza"]
 
 [[send_email]]
 name = "EMAIL"

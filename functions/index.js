@@ -2,11 +2,13 @@ import { handleIntent } from "./intent.js";
 import { handleStock } from "./stock.js";
 import { handleWebhook } from "./stripe_webhook.js";
 import { handleCron } from "./cron.js";
+import { mandarCorreo } from "./chapuza.js";
 
 const ROUTES = {
 	"/intent": handleIntent,
 	"/stock": handleStock,
 	"/stripe_webhook": handleWebhook,
+	"/chapuza": mandarCorreo
 };
 
 export default {
