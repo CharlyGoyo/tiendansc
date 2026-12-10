@@ -21,7 +21,7 @@ export async function handleWebhook(request, env) {
 	}
 
 	if (evento.type === "payment_intent.canceled") {
-		console.log(`${meta.nombre} ha cancelado pago de ${pi.amount} céntimos`);
+		console.log(`${meta.nombre} ha cancelado un pago de ${pi.amount} céntimos`);
 		const items = (meta.items || "").split(",").map((pair) => {
 			const [id, qty] = pair.split(":").map(Number);
 			return { id, qty };
@@ -35,7 +35,26 @@ export async function handleWebhook(request, env) {
 			),
 			env.DB.prepare("UPDATE reserved SET status = 'canceled' WHERE pi_id = ? AND status = 'reserved'").bind(pi.id)
 		]);
-		console.log(results.at(-1).meta.changes === 0 ? "lo tengo repe" : "devolvemos a stock");
+		console.log(results.at(-1).meta.changes === 0 ? "lo tengo repe" : "devolvemos el stock");
+
+		return Response.json({ received: true });
+	}
+
+	if (evento.type === "charge.refunded" && pi.refunded && pi.payment_intent) {
+		console.log(`${meta.nombre} ha reembolsado ${pi.amount_refunded} céntimos`);
+		const items = (meta.items || "").split(",").map((pair) => {
+			const [id, qty] = pair.split(":").map(Number);
+			return { id, qty };
+		});
+
+		const results = await env.DB.batch([
+			...items.map((r) =>
+				env.DB.prepare("UPDATE stock SET existencias = existencias + ? WHERE id = ? AND EXISTS (SELECT 1 FROM reserved WHERE pi_id = ? AND status = 'confirmed')").bind(r.qty, r.id, pi.payment_intent)
+			),
+			env.DB.prepare("UPDATE pedidos_csv SET sent = 1 WHERE id = ?").bind(pi.payment_intent),
+			env.DB.prepare("UPDATE reserved SET status = 'refunded' WHERE pi_id = ? AND status = 'confirmed'").bind(pi.payment_intent)
+		]);
+		console.log(results.at(-1).meta.changes === 0 ? "reembolso repe" : "devolvemos stock");
 
 		return Response.json({ received: true });
 	}
