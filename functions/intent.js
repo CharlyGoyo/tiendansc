@@ -82,6 +82,7 @@ export async function handleIntent(request, env) {
 				tipo: "tienda",
 				items: itemsStr,
 				nombre: body.nombre.trim(),
+				correo: body.correo.trim(),
 				apellidos: body.apellidos.trim(),
 				direccion1: body.direccion1.trim(),
 				direccion2: String(body.direccion2 || "").trim(),

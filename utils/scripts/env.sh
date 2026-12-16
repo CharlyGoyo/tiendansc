@@ -11,4 +11,4 @@ while getopts "h" opt; do
 done
 
 shopt -s extglob
-export HTML_EDITABLES='pages/!(index).html pages/producto/*.html templates/default/page/*.html templates/index/index.html/*.html utils/html/*.html'
+export HTML_EDITABLES='pages/!(index).html pages/producto/*.html templates/default/page/*.html templates/index/index.html/*.html utils/html/*.html utils/html/producto/*.html'

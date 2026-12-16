@@ -1,6 +1,7 @@
 import Stripe from "stripe";
+import { AwsClient } from "aws4fetch";
 
-export async function handleWebhook(request, env) {
+export async function handleStripeWebhook(request, env) {
 	const stripe = new Stripe(env.STRIPE_API_KEY);
 	const rawBody = await request.text();
 	const sigHeader = request.headers.get("stripe-signature");
@@ -21,12 +22,13 @@ export async function handleWebhook(request, env) {
 		return Response.json({ received: true });
 	}
 
+	const items = (meta.items || "").split(",").map((pair) => {
+		const [id, qty] = pair.split(":").map(Number);
+		return { id, qty };
+	});
+
 	if (evento.type === "payment_intent.canceled") {
 		console.log(`${meta.nombre} ha cancelado un pago de ${pi.amount} céntimos`);
-		const items = (meta.items || "").split(",").map((pair) => {
-			const [id, qty] = pair.split(":").map(Number);
-			return { id, qty };
-		});
 
 		const results = await env.DB.batch([
 			...items.map((r) =>
@@ -36,17 +38,19 @@ export async function handleWebhook(request, env) {
 			),
 			env.DB.prepare("UPDATE reserved SET status = 'canceled' WHERE pi_id = ? AND status = 'reserved'").bind(pi.id)
 		]);
-		console.log(results.at(-1).meta.changes === 0 ? "lo tengo repe" : "devolvemos el stock");
+
+		if (results.at(-1).meta.changes === 0){
+			console.log("lo tengo repe");
+		}
+		else{
+			console.log("devolvemos el stock");
+		}
 
 		return Response.json({ received: true });
 	}
 
 	if (evento.type === "charge.refunded" && pi.refunded && pi.payment_intent) {
 		console.log(`${meta.nombre} ha reembolsado ${pi.amount_refunded} céntimos`);
-		const items = (meta.items || "").split(",").map((pair) => {
-			const [id, qty] = pair.split(":").map(Number);
-			return { id, qty };
-		});
 
 		const results = await env.DB.batch([
 			...items.map((r) =>
@@ -104,7 +108,7 @@ export async function handleWebhook(request, env) {
 		meta.provincia || "",
 		meta.region || "ES",
 		meta.telefono || "",
-		pi.receipt_email || meta.email || "",
+		pi.receipt_email || meta.correo || "",
 		"",
 		articuloTxt,
 		amountEur,
@@ -114,11 +118,48 @@ export async function handleWebhook(request, env) {
 		""
 	].map(esc).join(";");
 
-	console.log("metemos fila csv en DB y confirmamos pago");
-	await env.DB.batch([
+	const confirmBatch = await env.DB.batch([
 		env.DB.prepare("UPDATE reserved SET status = 'confirmed' WHERE pi_id = ?").bind(pi.id),
 		env.DB.prepare("INSERT OR IGNORE INTO pedidos_csv (id, csv_row, sent, created_at) VALUES (?, ?, 0, ?)").bind(pi.id, csvRow, Date.now())
 	]);
 
+	if (confirmBatch.at(-1).meta.changes > 0) {
+		console.log("metemos fila csv en DB y confirmamos pago");
+		console.log(`vamos a mandar un correo automágico a ${meta.nombre} - ${pi.receipt_email}`);
+		const aws = new AwsClient({
+			accessKeyId: env.AWS_ACCESS_KEY_ID,
+			secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+			region: env.AWS_REGION,
+			service: "ses",
+		});
+
+		const itemsStr = reserved.map((r) => `${namesById[r.id]} - x${r.qty}`).join("\n");
+		const res = await aws.fetch(`https://email.${aws.region}.amazonaws.com/v2/email/outbound-emails`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				FromEmailAddress: env.TIENDA_SENDER_MAIL,
+				Destination: { ToAddresses: [pi.receipt_email] },
+				Content: {
+					Simple: {
+						Subject: { Data: "Su pedido en la tienda de NSC-E" },
+						Body: {
+							Text: {
+								Data: `Estimado/a ${meta.nombre}:\n\nMuchas gracias por su compra en la tienda de Nuestra Señora de la Cristiandad - España.\n\nSu pedido ha sido el siguiente:\n\n${itemsStr}\n\nSi hay algún inconveniente, no dude en ponerse en contacto con nosotros respondiendo a este correo electrónico.\n\nUn saludo en Cristo.\nLa organización de NSC-E.`
+							}
+						}
+					}
+				},
+			}),
+		});
+		if (!res.ok) {
+			console.log(`HAS PELAO: ${res.headers.get("x-amzn-errortype")}`);
+		}
+	}
+	else {
+		console.log("lo tengo repe");
+	}
+
+	console.log("todo ok");
 	return Response.json({ received: true });
 }
