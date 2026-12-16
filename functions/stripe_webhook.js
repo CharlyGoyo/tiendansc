@@ -108,7 +108,7 @@ export async function handleStripeWebhook(request, env) {
 		meta.provincia || "",
 		meta.region || "ES",
 		meta.telefono || "",
-		pi.receipt_email || meta.correo || "",
+		meta.correo || pi.receipt_email || "",
 		"",
 		articuloTxt,
 		amountEur,
@@ -125,7 +125,7 @@ export async function handleStripeWebhook(request, env) {
 
 	if (confirmBatch.at(-1).meta.changes > 0) {
 		console.log("metemos fila csv en DB y confirmamos pago");
-		console.log(`vamos a mandar un correo automágico a ${meta.nombre} - ${pi.receipt_email}`);
+		console.log(`vamos a mandar un correo automágico a ${meta.nombre} - ${meta.correo}`);
 		const aws = new AwsClient({
 			accessKeyId: env.AWS_ACCESS_KEY_ID,
 			secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
@@ -139,7 +139,7 @@ export async function handleStripeWebhook(request, env) {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
 				FromEmailAddress: env.TIENDA_SENDER_MAIL,
-				Destination: { ToAddresses: [pi.receipt_email] },
+				Destination: { ToAddresses: [meta.correo] },
 				Content: {
 					Simple: {
 						Subject: { Data: "Su pedido en la tienda de NSC-E" },

@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS stock (
 	url TEXT,
 	imagen TEXT,
 	existencias INTEGER DEFAULT 0,
+	peso INTEGER DEFAULT 0,
 	CHECK (precio >= 0),
 	CHECK (existencias >= 0)
 	);
