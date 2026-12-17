@@ -89,7 +89,6 @@ export async function handleIntent(request, env) {
 				postal: body.postal.trim(),
 				poblacion: body.poblacion.trim(),
 				provincia: body.provincia.trim(),
-				region: String(body.region || "ES").trim(),
 				telefono: body.telefono.trim(),
 				notas: String(body.notas || "").trim()
 			}

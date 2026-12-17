@@ -39,13 +39,7 @@ export async function handleStripeWebhook(request, env) {
 			env.DB.prepare("UPDATE reserved SET status = 'canceled' WHERE pi_id = ? AND status = 'reserved'").bind(pi.id)
 		]);
 
-		if (results.at(-1).meta.changes === 0){
-			console.log("lo tengo repe");
-		}
-		else{
-			console.log("devolvemos el stock");
-		}
-
+		console.log(results.at(-1).meta.changes === 0 ? "lo tengo repe" : "devolvemos el stock");
 		return Response.json({ received: true });
 	}
 
@@ -54,13 +48,14 @@ export async function handleStripeWebhook(request, env) {
 
 		const results = await env.DB.batch([
 			...items.map((r) =>
-				env.DB.prepare("UPDATE stock SET existencias = existencias + ? WHERE id = ? AND EXISTS (SELECT 1 FROM reserved WHERE pi_id = ? AND status = 'confirmed')").bind(r.qty, r.id, pi.payment_intent)
+				env.DB.prepare(
+					"UPDATE stock SET existencias = existencias + ? WHERE id = ? AND EXISTS (SELECT 1 FROM reserved WHERE pi_id = ? AND status = 'confirmed')"
+				).bind(r.qty, r.id, pi.payment_intent)
 			),
-			env.DB.prepare("UPDATE pedidos_csv SET sent = 1 WHERE id = ?").bind(pi.payment_intent),
 			env.DB.prepare("UPDATE reserved SET status = 'refunded' WHERE pi_id = ? AND status = 'confirmed'").bind(pi.payment_intent)
 		]);
-		console.log(results.at(-1).meta.changes === 0 ? "reembolso repe" : "devolvemos stock");
 
+		console.log(results.at(-1).meta.changes === 0 ? "reembolso repe" : "devolvemos stock");
 		return Response.json({ received: true });
 	}
 
@@ -69,95 +64,104 @@ export async function handleStripeWebhook(request, env) {
 		return Response.json({ received: true });
 	}
 
-	const reserved = (meta.items || "").split(",").map((pair) => {
-		const [id, qty] = pair.split(":").map(Number);
-		return { id, qty };
-	});
+	const confirm = await env.DB
+		.prepare("UPDATE reserved SET status = 'confirmed' WHERE pi_id = ? AND status = 'reserved'")
+		.bind(pi.id)
+		.run();
+
+	if (confirm.meta.changes === 0) {
+		console.log("lo tengo repe");
+		return Response.json({ received: true });
+	}
 
 	const { results: stockRows } = await env.DB
-		.prepare(`SELECT id, nombre FROM stock WHERE id IN (${reserved.map(() => "?").join(",")})`)
-		.bind(...reserved.map((r) => r.id))
+		.prepare(`SELECT id, nombre, peso, precio FROM stock WHERE id IN (${items.map(() => "?").join(",")})`)
+		.bind(...items.map((r) => r.id))
 		.all();
 
-	const namesById = Object.fromEntries(stockRows.map((s) => [s.id, s.nombre]));
-	const articuloTxt = reserved.map((r) => `${r.qty}x ${namesById[r.id] || `#${r.id}`}`).join(", ");
-	const amountEur = ((pi.amount ?? 0) / 100).toFixed(2);
+	const stockById = Object.fromEntries(stockRows.map((s) => [s.id, s]));
+	const nowIso = new Date().toISOString();
+	const pesoTotalG = items.reduce((acc, r) => acc + stockById[r.id].peso * r.qty, 0);
 
-	console.log("preparamos la fila csv");
-	const esc = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
-	const csvRow = [
-		pi.id,
-		env.PACKLINK_SENDER_NAME || "",
-		env.PACKLINK_SENDER_SURNAME || "",
-		env.PACKLINK_SENDER_COMPANY || "",
-		env.PACKLINK_SENDER_STREET1 || "",
-		env.PACKLINK_SENDER_STREET2 || "",
-		env.PACKLINK_SENDER_POSTAL || "",
-		env.PACKLINK_SENDER_CITY || "",
-		env.PACKLINK_SENDER_PROVINCE || "",
-		env.PACKLINK_SENDER_COUNTRY || "ES",
-		env.PACKLINK_SENDER_PHONE || "",
-		env.PACKLINK_SENDER_EMAIL || "",
-		meta.nombre || "",
-		meta.apellidos || "",
-		meta.empresa || "",
-		meta.direccion1 || "",
-		meta.direccion2 || "",
-		meta.postal || "",
-		meta.poblacion || "",
-		meta.provincia || "",
-		meta.region || "ES",
-		meta.telefono || "",
-		meta.correo || pi.receipt_email || "",
-		"",
-		articuloTxt,
-		amountEur,
-		"",
-		"",
-		"",
-		""
-	].map(esc).join(";");
+	console.log("creamos la order en sendcloud");
+	const scRes = await fetch("https://panel.sendcloud.sc/api/v3/orders", {
+		method: "POST",
+		headers: {
+			"Authorization": `Basic ${btoa(`${env.SENDCLOUD_PUBLIC_KEY}:${env.SENDCLOUD_PRIVATE_KEY}`)}`,
+			"Content-Type": "application/json",
+		},
+		body: JSON.stringify([
+			{
+				order_id: pi.id,
+				order_number: pi.id,
+				order_details: {
+					integration: { id: Number(env.SENDCLOUD_INTEGRATION_ID) },
+					status: { code: "unshipped", message: "Unshipped" },
+					order_created_at: nowIso,
+					order_updated_at: nowIso,
+					order_items: items.map((r) => ({
+						name: stockById[r.id].nombre,
+						quantity: r.qty,
+						total_price: {
+							value: Number(((stockById[r.id].precio * r.qty) / 100).toFixed(2)),
+							currency: "EUR"
+						},
+						measurement: {
+							weight: { value: stockById[r.id].peso / 1000, unit: "kg" }
+						}
+					}))
+				},
+				payment_details: {
+					status: { code: "paid", message: "Order has been paid" },
+					total_price: { value: (pi.amount / 100).toFixed(2), currency: "EUR" }
+				},
+				shipping_address: {
+					name: `${meta.nombre} ${meta.apellidos}`.trim(),
+					address_line_1: meta.direccion1,
+					postal_code: meta.postal,
+					city: meta.poblacion,
+					// en el formulario se pide al cliente que indique un país. Me da igual lo que diga el cliente, el país va a ser España.
+					country_code: "ES" 
+				}
+			}
+		])
+	});
 
-	const confirmBatch = await env.DB.batch([
-		env.DB.prepare("UPDATE reserved SET status = 'confirmed' WHERE pi_id = ?").bind(pi.id),
-		env.DB.prepare("INSERT OR IGNORE INTO pedidos_csv (id, csv_row, sent, created_at) VALUES (?, ?, 0, ?)").bind(pi.id, csvRow, Date.now())
-	]);
+	if (!scRes.ok) {
+		console.log(`HAS PELAO: (${scRes.status}): ${await scRes.text()}`);
+		return Response.json({ received: true });
+	} else {
+		console.log(`orden creada en Sendcloud (${pesoTotalG} g)`);
+	}
 
-	if (confirmBatch.at(-1).meta.changes > 0) {
-		console.log("metemos fila csv en DB y confirmamos pago");
-		console.log(`vamos a mandar un correo automágico a ${meta.nombre} - ${meta.correo}`);
-		const aws = new AwsClient({
-			accessKeyId: env.AWS_ACCESS_KEY_ID,
-			secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
-			region: env.AWS_REGION,
-			service: "ses",
-		});
+	console.log(`vamos a mandar un correo automágico a ${meta.nombre} - ${meta.correo}`);
+	const aws = new AwsClient({
+		accessKeyId: env.AWS_ACCESS_KEY_ID,
+		secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+		region: env.AWS_REGION,
+		service: "ses",
+	});
 
-		const itemsStr = reserved.map((r) => `${namesById[r.id]} - x${r.qty}`).join("\n");
-		const res = await aws.fetch(`https://email.${aws.region}.amazonaws.com/v2/email/outbound-emails`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				FromEmailAddress: env.TIENDA_SENDER_MAIL,
-				Destination: { ToAddresses: [meta.correo] },
-				Content: {
-					Simple: {
-						Subject: { Data: "Su pedido en la tienda de NSC-E" },
-						Body: {
-							Text: {
-								Data: `Estimado/a ${meta.nombre}:\n\nMuchas gracias por su compra en la tienda de Nuestra Señora de la Cristiandad - España.\n\nSu pedido ha sido el siguiente:\n\n${itemsStr}\n\nSi hay algún inconveniente, no dude en ponerse en contacto con nosotros respondiendo a este correo electrónico.\n\nUn saludo en Cristo.\nLa organización de NSC-E.`
-							}
+	const res = await aws.fetch(`https://email.${aws.region}.amazonaws.com/v2/email/outbound-emails`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			FromEmailAddress: env.TIENDA_SENDER_MAIL,
+			Destination: { ToAddresses: [meta.correo] },
+			Content: {
+				Simple: {
+					Subject: { Data: "Su pedido en la tienda de NSC-E" },
+					Body: {
+						Text: {
+							Data: `Estimado/a ${meta.nombre}:\n\nMuchas gracias por su compra en la tienda de Nuestra Señora de la Cristiandad - España.\n\nSu pedido ha sido el siguiente:\n\n${items.map((r) => `${stockById[r.id].nombre} - x${r.qty}`).join("\n")}\n\nSi hay algún inconveniente, no dude en ponerse en contacto con nosotros respondiendo a este correo electrónico.\n\nUn saludo en Cristo.\nLa organización de NSC-E.\n\n\nRecibirá correos de seguimiento de su pedido. Tenga en cuenta que la tienda está gestionada por voluntarios. Normalmente realizamos uno o dos envíos por semana.`
 						}
 					}
-				},
-			}),
-		});
-		if (!res.ok) {
-			console.log(`HAS PELAO: ${res.headers.get("x-amzn-errortype")}`);
-		}
-	}
-	else {
-		console.log("lo tengo repe");
+				}
+			},
+		}),
+	});
+	if (!res.ok) {
+		console.log(`HAS PELAO: ${res.headers.get("x-amzn-errortype")}`);
 	}
 
 	console.log("todo ok");
